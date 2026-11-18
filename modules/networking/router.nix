@@ -80,7 +80,7 @@ in
           };
 
           protocol = lib.mkOption {
-            type = lib.types.enum [ "tcp" "udp" "both" ];
+            type = lib.types.enum [ "tcp" "udp" ];
             default = "tcp";
             description = "Protocol for port forwarding";
           };
@@ -176,12 +176,6 @@ in
       default = "";
       description = "Extra nftables rules to add to the input chain";
     };
-
-    extraNatRules = lib.mkOption {
-      type = lib.types.lines;
-      default = "";
-      description = "Extra nftables rules to add to the NAT postrouting chain";
-    };
   };
 
   config =
@@ -265,10 +259,6 @@ in
         (lib.attrsets.filterAttrs (_: netCfg: netCfg.trustedNetwork) networks);
       internetInterfaceNames = lib.attrsets.attrNames
         (lib.attrsets.filterAttrs (_: netCfg: netCfg.internetAccess) networks);
-
-      # Helper for protocol-specific rules
-      protocolRules = protocol:
-        if protocol == "both" then [ "tcp" "udp" ] else [ protocol ];
 
       # Helper to determine if a port forward is for the router itself
       isRouterService = rule:
@@ -363,13 +353,9 @@ in
 
                 # Allow specific services from WAN (both router services and port forwarding)
                 ${lib.strings.concatStringsSep "\n    " 
-                  (lib.lists.flatten 
-                    (map (rule: 
-                      map (proto: 
-                        "meta nfproto ipv4 iifname \"${cfg.wanInterface}\" ${proto} dport ${toString rule.externalPort} counter accept comment \"${rule.description}\""
-                      ) (protocolRules rule.protocol)
-                    ) cfg.portForwarding)
-                  )
+                  (map (rule: 
+                    "meta nfproto ipv4 iifname \"${cfg.wanInterface}\" ${rule.protocol} dport ${toString rule.externalPort} counter accept comment \"${rule.description}\""
+                  ) cfg.portForwarding)
                 }
 
                 # ICMPv6 (NDP, PMTU) from the WAN and from public networks
@@ -414,14 +400,15 @@ in
                   ''meta nfproto ipv6 iifname "${cfg.wanInterface}" oifname { ${quote internet6InterfaceNames} } ct state { established, related } counter accept comment "Allow established back to LANs over IPv6"''
                 ])}
 
-                # Port forwarding rules from all networks
+                # Port forwarding rules. A forward to the router itself is never
+                # forwarded, so only the input chain accepts it.
                 ${lib.strings.concatStringsSep "\n    " 
                   (map (rule: 
                     if rule.internalPort != null then
                       "ip daddr ${rule.internalIP} ${rule.protocol} dport ${toString rule.internalPort} counter accept comment \"${rule.description}\""
                     else
                       "ip daddr ${rule.internalIP} ${rule.protocol} dport ${toString rule.externalPort} counter accept comment \"${rule.description}\""
-                  ) cfg.portForwarding)
+                  ) (lib.lists.filter (rule: !(isRouterService rule)) cfg.portForwarding))
                 }
 
                 # Flows between interfaces
@@ -470,8 +457,6 @@ in
                 # Masquerade outgoing WAN traffic
                 oifname "${cfg.wanInterface}" ${lib.strings.optionalString (routed4 != [ ]) "ip saddr != { ${lib.strings.concatStringsSep ", " routed4} } "}masquerade
 
-                # Extra NAT rules
-                ${cfg.extraNatRules}
               }
             }
           '';
