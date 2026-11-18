@@ -1,6 +1,6 @@
 { lib }:
 
-# IPv4 arithmetic on dotted-quad addresses and CIDR prefixes.
+# Arithmetic on CIDR prefixes and dotted-quad IPv4 addresses.
 
 let
   pow2 = n: lib.lists.foldl (acc: _: acc * 2) 1 (lib.lists.range 1 n);

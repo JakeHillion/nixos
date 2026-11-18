@@ -160,6 +160,10 @@ in
       # Filter networks that have DHCP enabled
       dhcpNetworks = lib.attrsets.filterAttrs (_: netCfg: netCfg.pool != null) networks;
 
+      # Networks with an IPv6 prefix, in VLAN order
+      slaacNetworks = lib.lists.sort (a: b: networks.${a}.vlan < networks.${b}.vlan)
+        (lib.attrsets.attrNames (lib.attrsets.filterAttrs (_: netCfg: netCfg.ipv6 != null) networks));
+
       # Physical interface that takes DHCP and the WAN MAC
       uplinkInterface =
         if cfg.uplinkInterface != null then cfg.uplinkInterface else cfg.wanInterface;
@@ -235,6 +239,10 @@ in
                   prefixLength = ip.prefixLength netCfg.ipv4;
                 }
               ];
+              ipv6.addresses = lib.lists.optional (netCfg.ipv6 != null) {
+                address = netCfg.gateway6;
+                prefixLength = ip.prefixLength netCfg.ipv6;
+              };
             })
             networks;
 
@@ -365,7 +373,29 @@ in
       # Configure kernel IP forwarding for routing
       boot.kernel.sysctl = {
         "net.ipv4.conf.all.forwarding" = true;
+        "net.ipv6.conf.all.forwarding" = lib.mkIf (slaacNetworks != [ ]) true;
       };
+
+      # Advertise each IPv6 prefix for SLAAC. A unique local prefix reaches
+      # nothing beyond the router, so on it the router is not a default router.
+      services.radvd = lib.mkIf (slaacNetworks != [ ]) {
+        enable = true;
+        config = lib.strings.concatMapStrings
+          (netName: ''
+            interface ${netName} {
+              AdvSendAdvert on;
+              AdvManagedFlag off;
+              AdvOtherConfigFlag off;${lib.strings.optionalString (lib.strings.hasPrefix "fd" networks.${netName}.ipv6) "\n  AdvDefaultLifetime 0;"}
+              prefix ${networks.${netName}.ipv6} {
+                AdvOnLink on;
+                AdvAutonomous on;
+                AdvRouterAddr on;
+              };
+            };
+          '')
+          slaacNetworks;
+      };
+
       # Set the WAN MAC via a .link file so udev applies it the moment the
       # interface appears (in initrd too, since stage 2 .link files are bundled
       # into systemd stage 1's initramfs). Needed for tang/clevis unlock against

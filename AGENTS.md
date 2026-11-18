@@ -57,7 +57,7 @@ The `custom.ogygia.enable` option (enabled by default in `modules/defaults.nix`)
 The home networks are described in two layers:
 
 - `/network/` - The network registry: TOML data holding the facts that more than one machine has to agree on.
-  - `networks.toml` - Network segments by name: VLAN ID, and for a routed network its IPv4 prefix, the device that routes it, and the DHCP pool.
+  - `networks.toml` - Network segments by name: VLAN ID, and for a routed network its IPv4 and IPv6 prefixes, the device that routes it, and the DHCP pool.
   - `devices.toml` - Network interfaces by device name: MAC address and the networks the interface is on, each with its address and whether the interface carries it as a tagged VLAN. Fleet hosts are named by their FQDN without the fleet domain (e.g. `stinger.pop`). A managed switch also has a `kind`.
   - `ports/<switch>.toml` - One port table per managed switch: what each port is cabled to. A port cabled to a registered device is just that device's name, and carries the networks of the device's interface. Any other port states its own `native` and `tagged` networks. A key such as `31-36` covers a range of ports.
 - `modules/networking/registry.nix` - The registry's schema. It loads the TOML into the read-only `config.custom.network.{networks,devices,ports}` options, which every host can read.
@@ -85,6 +85,7 @@ Key design decisions:
 - Each network is a VLAN on the router's `interface`, named after the network
 - Gateway addresses are always the first address of each prefix (e.g., 10.0.0.1 for 10.0.0.0/24), exposed as `config.custom.network.networks.<name>.gateway`
 - DHCP is configured automatically for networks with a `pool`, with a reservation for every device registered on the network. Each needs a `subnetId` in the router's settings for it, which Kea stores leases under and so must never change
+- A network's IPv6 prefix is advertised for SLAAC, with the router at its first address. On a unique local prefix the router does not advertise itself as a default router
 - Router firewall (nftables) is configured from the per-network settings in `custom.networking.router.networks`
 
 Read `modules/networking/registry.nix` and `modules/networking/router.nix` directly when making changes — they contain the full schema with all available options (DNS servers, NTP servers, WAN MAC/IP, port forwarding with protocol/loopback/internalPort, etc.).

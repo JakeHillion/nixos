@@ -1,12 +1,14 @@
 [lan]
 vlan = 1
 ipv4 = "10.64.50.0/24"
+ipv6 = "2a11:2646:14b6:1::/64"
 router = "cyclone.gw"
 pool = { start = "10.64.50.64", end = "10.64.50.254" }
 
 [iot]
 vlan = 2
 ipv4 = "10.239.19.0/24"
+ipv6 = "fd57:5aa6:c07e::/64"
 router = "cyclone.gw"
 pool = { start = "10.239.19.64", end = "10.239.19.254" }
 
