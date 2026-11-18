@@ -30,6 +30,7 @@ vlan = 5
 vlan = 6
 ipv4 = "10.214.61.0/24"
 routed4 = "51.194.133.160/29"
+routed6 = "2a11:2646:14b6:2::/64"
 router = "cyclone.gw"
 
 [openclaw]
