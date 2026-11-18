@@ -56,6 +56,12 @@ in
             description = "IPv4 prefix of the network, in CIDR notation.";
           };
 
+          ipv6 = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "IPv6 prefix of the network, in CIDR notation. Hosts on it configure their addresses with SLAAC.";
+          };
+
           routed4 = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
@@ -73,6 +79,13 @@ in
             readOnly = true;
             default = if config.router != null then ip.host config.ipv4 1 else null;
             description = "IPv4 address of the router on the network: the first address of its prefix.";
+          };
+
+          gateway6 = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            readOnly = true;
+            default = if config.ipv6 != null then "${lib.lists.head (lib.strings.splitString "/" config.ipv6)}1" else null;
+            description = "IPv6 address of the router on the network: the first address of its prefix.";
           };
 
           pool = lib.mkOption {
