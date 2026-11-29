@@ -1,7 +1,7 @@
-"""Push a jj stack, then sync each pull request to its commit message.
+"""Push jj commits, then sync each pull request to its commit message.
 
 Bookmarks are re-derived from the same revset and bookmark template that
-`jj submit-stack` pushes with, so the two can never disagree about which
+`jj git push --change` pushes with, so the two can never disagree about which
 branches are in play. A branch with no open pull request is reported and
 skipped rather than treated as an error.
 
@@ -25,7 +25,7 @@ import yaml
 TEA_CONFIG = "~/.config/tea/config.yml"
 GITHUB_HOST = "github.com"
 GITHUB_API = "https://api.github.com"
-USER_AGENT = "jj-update-prs"
+USER_AGENT = "jj-update-pr"
 STACK_REVSET = "trunk()..@-"
 DEFAULT_BOOKMARK_TEMPLATE = '"push-" ++ change_id.short()'
 FIELD_SEP = "\x1f"
@@ -58,15 +58,13 @@ def jj_config(key, default):
         return default
 
 
-def stack():
-    """Return [(bookmark, description)] for the commits submit-stack pushes."""
+def commits_in(revset):
+    """Return [(bookmark, description)] for the commits `--change` pushes."""
     bookmark = jj_config(
         "templates.git_push_bookmark", DEFAULT_BOOKMARK_TEMPLATE
     )
     template = f'{bookmark} ++ "{FIELD_SEP}" ++ description ++ "{RECORD_SEP}"'
-    out = capture(
-        "jj", "log", "-r", STACK_REVSET, "--no-graph", "-T", template
-    )
+    out = capture("jj", "log", "-r", revset, "--no-graph", "-T", template)
     commits = []
     for record in out.split(RECORD_SEP):
         if not record.strip(FIELD_SEP + "\n"):
@@ -222,7 +220,18 @@ def forge_for(host, owner, repo):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Push a jj stack and sync its pull requests."
+        description="Push a jj commit or stack and sync its pull requests."
+    )
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument(
+        "revision",
+        nargs="?",
+        help="the commit to push and sync",
+    )
+    target.add_argument(
+        "--stack",
+        action="store_true",
+        help=f"push and sync every commit in {STACK_REVSET}",
     )
     parser.add_argument(
         "--dry-run",
@@ -232,7 +241,7 @@ def main():
     parser.add_argument(
         "--no-push",
         action="store_true",
-        help="skip `jj submit-stack` and only sync pull requests",
+        help="skip `jj git push` and only sync pull requests",
     )
     parser.add_argument(
         "--remote",
@@ -241,15 +250,20 @@ def main():
     )
     args = parser.parse_args()
 
+    revset = STACK_REVSET if args.stack else args.revision
+    commits = commits_in(revset)
+    if not commits:
+        print(f"no commits in {revset}")
+        return 0
+    if not args.stack and len(commits) != 1:
+        raise Error(f"{revset} resolves to {len(commits)} commits, not one")
+
     if not args.no_push:
-        push = subprocess.run(["jj", "submit-stack"])
+        push = subprocess.run(
+            ["jj", "git", "push", "--remote", args.remote, "--change", revset]
+        )
         if push.returncode != 0:
             return push.returncode
-
-    commits = stack()
-    if not commits:
-        print(f"no commits in {STACK_REVSET}")
-        return 0
 
     host, owner, repo = parse_remote(remote_url(args.remote))
     forge = forge_for(host, owner, repo)
