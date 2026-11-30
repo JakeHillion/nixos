@@ -10,7 +10,10 @@
 
     custom.defaults = true;
     custom.profiles.devbox = true;
-    custom.tang.enable = true;
+    custom.tang = {
+      enable = true;
+      unlock.powerOffAfter = 240;
+    };
     custom.sched_ext = {
       enable = true;
       scheduler = "scx_lavd";

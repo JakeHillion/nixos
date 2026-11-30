@@ -15,7 +15,10 @@ in
 
     custom.defaults = true;
     custom.locations.autoServe = true;
-    custom.tang.enable = true;
+    custom.tang = {
+      enable = true;
+      unlock.powerOffAfter = null;
+    };
 
     ogygia.nebula = {
       groups = [ "legacy-full-access" ];

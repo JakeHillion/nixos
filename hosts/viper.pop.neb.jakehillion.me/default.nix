@@ -41,6 +41,7 @@
       networkingModule = "r8169";
       secretFile = "/data/disk_encryption.jwe";
       devices = [ "disk0-crypt" "disk1-crypt" ];
+      unlock.powerOffAfter = null;
     };
 
     ogygia.updated.settings.activate.allow_reboot = true;

@@ -1,7 +1,9 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, utils, ... }:
 
 let
   cfg = config.custom.tang;
+
+  replyPassword = "${config.boot.initrd.systemd.package}/lib/systemd/systemd-reply-password";
 
   fqdn = config.networking.fqdn;
   domain = config.ogygia.domain;
@@ -29,6 +31,25 @@ in
     devices = lib.mkOption {
       type = with lib.types; listOf str;
       default = [ ];
+    };
+
+    unlock = {
+      retryInterval = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 10;
+        description = "Seconds between attempts to fetch the disk passphrase from Tang in initrd.";
+      };
+
+      powerOffAfter = lib.mkOption {
+        type = with lib.types; nullOr ints.positive;
+        default = 1800;
+        description = ''
+          Seconds of retrying after which a host whose disks are still locked
+          powers off. `null` retries Tang forever, for hosts that are remote or
+          that other machines depend on. The passphrase prompt stays usable
+          either way.
+        '';
+      };
     };
 
     fleet = {
@@ -172,16 +193,41 @@ in
           })
         ];
 
+        # Only for the clevis tooling. Devices handed to boot.initrd.clevis get
+        # a single attempt that leaves systemd-cryptsetup an empty key file
+        # when Tang is unreachable.
         clevis = {
           enable = true;
           useTang = true;
+        };
 
-          devices = builtins.listToAttrs (builtins.map
-            (dev: {
-              name = dev;
-              value = { secretFile = cfg.secretFile; };
-            })
-            cfg.devices);
+        secrets."/etc/clevis/tang.jwe" = cfg.secretFile;
+
+        systemd.storePaths = [ replyPassword ];
+
+        # An ask-password agent beside the console one: systemd-cryptsetup
+        # prompts for the passphrase straight away, and whichever of Tang and
+        # the console answers first unlocks the disk.
+        systemd.services.tang-unlock = {
+          description = "Unlock Disks with a Passphrase from Tang";
+          wantedBy = builtins.map
+            (dev: "systemd-cryptsetup@${utils.escapeSystemdPath dev}.service")
+            cfg.devices;
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          before = [ "initrd-switch-root.target" "shutdown.target" ];
+          conflicts = [ "initrd-switch-root.target" "shutdown.target" ];
+          unitConfig = {
+            DefaultDependencies = false;
+            FailureAction = lib.mkIf (cfg.unlock.powerOffAfter != null) "poweroff";
+          };
+          serviceConfig.RuntimeMaxSec = lib.mkIf (cfg.unlock.powerOffAfter != null) cfg.unlock.powerOffAfter;
+          environment = {
+            DEVICES = lib.strings.concatStringsSep " " cfg.devices;
+            RETRY_INTERVAL = toString cfg.unlock.retryInterval;
+            REPLY_PASSWORD = replyPassword;
+          };
+          script = builtins.readFile ./unlock.sh;
         };
       };
 
