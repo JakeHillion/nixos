@@ -178,6 +178,9 @@ in
     systemd.services.buildbot-master.serviceConfig = {
       StateDirectory = "buildbot";
       StateDirectoryMode = "0750";
+      # buildbot-nix clones Gitea repos with the API token in the URL, and the
+      # master logs every git command it hands a worker.
+      LogFilterPatterns = "~https://git:[^@]*@";
     };
 
     # Persist the home across impermanence reboots.
