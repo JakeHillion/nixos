@@ -101,8 +101,10 @@ in
     systemd.services.syncthing.after = [ "zfs-mount.service" ];
     systemd.services.syncthing.requires = [ "zfs-mount.service" ];
 
-    ## Journal Remote
-    services.journald.remote.output = "/${zpool_name}/logs/journal/";
+    ## VictoriaLogs
+    custom.services.victorialogs.dataPath = "/${zpool_name}/logs/victorialogs";
+    systemd.services.victorialogs.after = [ "zfs-mount.service" ];
+    systemd.services.victorialogs.requires = [ "zfs-mount.service" ];
 
     ## Restic
     custom.services.restic.path = "/${zpool_name}/backups/restic";
