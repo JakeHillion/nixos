@@ -3,19 +3,19 @@
 let
   cfg = config.custom.home.git;
 
-  jj-update-prs-unwrapped = pkgs.writers.writePython3Bin "jj-update-prs"
+  jj-update-pr-unwrapped = pkgs.writers.writePython3Bin "jj-update-pr"
     {
       libraries = [ pkgs.python3Packages.pyyaml ];
     }
-    (builtins.readFile ./jj-update-prs.py);
+    (builtins.readFile ./jj-update-pr.py);
 
   # gh supplies the GitHub token; jj comes from the alias that invokes this.
-  jj-update-prs = pkgs.symlinkJoin {
-    name = "jj-update-prs";
-    paths = [ jj-update-prs-unwrapped ];
+  jj-update-pr = pkgs.symlinkJoin {
+    name = "jj-update-pr";
+    paths = [ jj-update-pr-unwrapped ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
-      wrapProgram $out/bin/jj-update-prs \
+      wrapProgram $out/bin/jj-update-pr \
         --prefix PATH : ${lib.makeBinPath [ pkgs.gh ]}
     '';
   };
@@ -60,7 +60,7 @@ in
             remotes.origin.fetch-bookmarks = "~ogygia/deployed-commits-archive";
             aliases = {
               submit-stack = [ "git" "push" "--change" "trunk()..@-" ];
-              update-prs = [ "util" "exec" "--" "${jj-update-prs}/bin/jj-update-prs" ];
+              update-pr = [ "util" "exec" "--" "${jj-update-pr}/bin/jj-update-pr" ];
               newt = [ "util" "exec" "--" "bash" "-c" "jj git fetch && jj new 'trunk()'" "" ];
               rpull = [ "util" "exec" "--" "bash" "-c" "jj git fetch && jj rebase -d 'trunk()'" ];
             };
