@@ -86,7 +86,7 @@
     services.journald.upload = {
       enable = true;
       settings.Upload = {
-        # Without a port the uploader uses 19532.
+        # Without a port the uploader appends one after the path.
         URL = "https://victorialogs.${config.ogygia.domain}:443/insert/journald";
         # An https URL otherwise makes the uploader present a client certificate.
         ServerKeyFile = "-";

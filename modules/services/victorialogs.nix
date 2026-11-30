@@ -55,7 +55,12 @@ in
 
     custom.www.nebula = {
       enable = true;
+      # systemd-journal-upload aborts large uploads over HTTP/2: curl hands its
+      # read callback buffers too small for an entry's header lines.
       virtualHosts."victorialogs.${config.ogygia.domain}".extraConfig = ''
+        tls {
+          alpn http/1.1
+        }
         reverse_proxy http://127.0.0.1:${toString port}
       '';
     };
