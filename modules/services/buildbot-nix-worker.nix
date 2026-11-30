@@ -38,6 +38,7 @@ in
       enable = true;
       workerPasswordFile = config.age.secrets."buildbot-nix/worker-password".path;
       masterUrl = cfg.masterUrl;
+      workers = (import ./buildbot-nix/worker-cores.nix config.ogygia.domain).${config.networking.fqdn};
     };
 
     # The worker runs as buildbot-worker with /var/lib/buildbot-worker as its
