@@ -85,11 +85,34 @@
     # Journal upload to central log server
     services.journald.upload = {
       enable = true;
-      settings.Upload.URL = "http://${config.custom.locations.locations.services.journal_remote}:19532";
+      settings.Upload = {
+        # Without a port the uploader appends one after the path.
+        URL = "https://victorialogs.${config.ogygia.domain}:443/insert/journald";
+        # An https URL otherwise makes the uploader present a client certificate.
+        ServerKeyFile = "-";
+        ServerCertificateFile = "-";
+        TrustedCertificateFile = "/etc/ssl/certs/ca-certificates.crt";
+      };
     };
     systemd.services.systemd-journal-upload = {
       after = [ "nebula-online@ogygia.service" ];
       requires = [ "nebula-online@ogygia.service" ];
+    };
+    # Uploads what the uploader hadn't sent when it stopped, as the host shuts
+    # down. Ordered so it stops after the uploader and before Nebula.
+    systemd.services.journal-upload-on-stop = lib.mkIf config.services.journald.upload.enable {
+      description = "Upload the remaining journal before shutdown";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "nebula-online@ogygia.service" ];
+      requires = [ "nebula-online@ogygia.service" ];
+      before = [ "systemd-journal-upload.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.coreutils}/bin/true";
+        ExecStop = "${config.systemd.package}/lib/systemd/systemd-journal-upload --save-state --follow=no";
+        TimeoutStopSec = "30s";
+      };
     };
     ogygia.nebula.groups = lib.mkIf config.services.journald.upload.enable [ "journal-client" ];
 
