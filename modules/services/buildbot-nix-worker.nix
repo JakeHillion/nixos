@@ -47,6 +47,9 @@ in
     systemd.services.buildbot-worker.serviceConfig = {
       StateDirectory = "buildbot-worker";
       StateDirectoryMode = "0750";
+      # buildbot-nix clones Gitea repos with the API token in the URL, and the
+      # worker logs every command it runs.
+      LogFilterPatterns = "~https://git:[^@]*@";
     };
 
     # Impermanence support for worker
