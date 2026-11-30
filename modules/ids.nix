@@ -21,7 +21,7 @@
       async-coder = 404;
       firefly-iii-data-importer = 405;
       personal-agent = 407;
-      systemd-journal-remote = 408;
+      victorialogs = 408;
       etcd = 409;
       buildbot = 410;
       buildbot-worker = 411;
@@ -60,7 +60,7 @@
       homebox = 402;
       async-coder = 404;
       personal-agent = 407;
-      systemd-journal-remote = 408;
+      victorialogs = 408;
       etcd = 409;
       buildbot = 410;
       buildbot-worker = 411;

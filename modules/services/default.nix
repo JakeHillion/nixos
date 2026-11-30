@@ -23,7 +23,6 @@
     ./immich.nix
     ./immich-dropbox-importer
     ./jellyfin.nix
-    ./journal-remote.nix
     ./llm-proxy
     ./mail
     ./mastodon
@@ -51,6 +50,7 @@
     ./switches
     ./tang.nix
     ./unifi-os.nix
+    ./victorialogs.nix
     ./zigbee2mqtt.nix
   ];
 }
