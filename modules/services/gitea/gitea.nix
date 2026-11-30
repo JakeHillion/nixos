@@ -63,7 +63,6 @@ in
         METRICS_BIND_NETWORK = "tcp";
         TARGET = "http://127.0.0.1:${toString cfg.httpPort}";
         DIFFICULTY = 4;
-        OG_PASSTHROUGH = true;
         WEBMASTER_EMAIL = "jake@hillion.co.uk";
       };
       # A custom botPolicy replaces Anubis' baked-in policy wholesale (the module
