@@ -83,8 +83,9 @@ let
 
   # LiveATC feeds are plain MP3 over HTTP, which snapcast has no native source
   # for, so ffmpeg pulls the stream and decodes it to raw PCM on stdout for a
-  # process source. -reconnect* rides out brief network drops; spaces are %20
-  # so the argument list survives snapserver's source-URI parsing.
+  # process source. -reconnect* rides out brief network drops, and LiveATC
+  # refuses ffmpeg's default user agent. Spaces are %20 so the argument list
+  # survives snapserver's source-URI parsing.
   atcSource =
     let
       url = "http://d.liveatc.net/kjfk9_gnd";
@@ -100,6 +101,8 @@ let
         "1"
         "-reconnect_delay_max"
         "5"
+        "-user_agent"
+        "snapcast"
         "-i"
         url
         "-ac"
