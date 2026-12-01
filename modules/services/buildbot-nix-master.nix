@@ -9,10 +9,7 @@ let
     let v = locations.buildbot-nix-worker;
     in if builtins.isList v then v else [ v ];
 
-  # Core counts per worker host. Add an entry when a new worker is added.
-  workerCores = {
-    "iceman.cx.${config.ogygia.domain}" = 32;
-  };
+  workerCores = import ./buildbot-nix/worker-cores.nix config.ogygia.domain;
 
   workersList = map
     (fqdn: {
