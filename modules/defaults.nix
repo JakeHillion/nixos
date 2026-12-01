@@ -37,7 +37,7 @@
 
     environment = {
       systemPackages = with pkgs; [
-        agenix-rekey.packages."${system}".default
+        agenix-rekey.packages.${stdenv.hostPlatform.system}.default
         btop
         fd
         gh

@@ -87,7 +87,7 @@
       getSystemOverlays = system: nixpkgsConfig: [
         (final: prev: {
           unstable = import nixpkgs-unstable {
-            inherit (prev) system;
+            inherit (prev.stdenv.hostPlatform) system;
             config = {
               allowUnfree = true;
             };
@@ -97,7 +97,7 @@
           "pbcli" = final.callPackage ./pkgs/pbcli.nix { };
           "firectl" = final.callPackage ./pkgs/firectl.nix { };
           "caddy-with-dns" = final.callPackage ./pkgs/caddy-with-dns.nix { };
-          "ogygia" = ogygia.packages.${final.system}.ogygia;
+          "ogygia" = ogygia.packages.${final.stdenv.hostPlatform.system}.ogygia;
           "qnaplcd" = final.callPackage ./pkgs/qnaplcd.nix { inherit qnaplcd-menu; };
           "opencode-plugin" = final.callPackage ./pkgs/opencode-plugin { };
           "gitea-actions-vm-image" = final.callPackage ./pkgs/gitea-actions-vm-image {
@@ -242,7 +242,7 @@
                   }];
                 }).config.system.build.toplevel
               )
-              (nixpkgs.lib.filterAttrs (_: nixos: nixos.pkgs.system == system) self.nixosConfigurations);
+              (nixpkgs.lib.filterAttrs (_: nixos: nixos.pkgs.stdenv.hostPlatform.system == system) self.nixosConfigurations);
             installerIso = (nixpkgs.lib.nixosSystem {
               modules = [
                 ./installer
