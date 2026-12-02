@@ -208,6 +208,27 @@ in
       delegatedPrefix = "2a11:2646:14b6::/48";
     };
 
+    ## The Tang servers only accept cyclone from its G.Network address, so
+    ## cyclone's own Tang traffic leaves over G.Network rather than the tunnel.
+    systemd.network.config.routeTables.gnetwork = 100;
+    systemd.network.networks."40-enp2s0".routes = [{
+      Gateway = "_dhcp4";
+      Table = "gnetwork";
+    }];
+    systemd.network.networks."40-enp2s0".routingPolicyRules = map
+      (pin:
+        let
+          url = builtins.match "http://([^:/]+):([0-9]+)" pin.url;
+        in
+        {
+          IncomingInterface = "lo";
+          To = "${builtins.elemAt url 0}/32";
+          IPProtocol = "tcp";
+          DestinationPort = lib.strings.toInt (builtins.elemAt url 1);
+          Table = "gnetwork";
+        })
+      config.ogygia.clevis.spec.pins.tang;
+
     # Runs before the router's forward chain so it covers every forwarded flow
     networking.nftables.tables.olilo-mss = {
       family = "inet";
