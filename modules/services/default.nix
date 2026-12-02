@@ -28,6 +28,7 @@
     ./mastodon
     ./matrix
     ./mautrix-discord
+    ./meshcore
     ./mosquitto.nix
     ./nix-iris-push
     ./nix-prefetch-repos.nix
