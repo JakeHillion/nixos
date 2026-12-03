@@ -27,7 +27,6 @@ in
       builtins.listToAttrs (builtins.map mkSecret [
         "hillion.co.uk"
         "blog.hillion.co.uk"
-        "gitea.hillion.co.uk"
         "links.hillion.co.uk"
         "pastes.hillion.co.uk"
         "status.jakehillion.me"
@@ -52,7 +51,6 @@ in
       '';
 
       virtualHosts = {
-        ## Cloudflare proxied sites
         "hillion.co.uk".extraConfig = ''
           tls ${./certs/hillion.co.uk.pem} ${config.age.secrets."caddy/hillion.co.uk.pem".path}
           handle /.well-known/* {
@@ -78,16 +76,19 @@ in
         '';
         "gitea.hillion.co.uk".logFormat = "output stderr";
         "gitea.hillion.co.uk".extraConfig = ''
-          tls ${./certs/gitea.hillion.co.uk.pem} ${config.age.secrets."caddy/gitea.hillion.co.uk.pem".path}
+          tls {
+            dns cloudflare {
+              zone_token {env.CF_ZONE_TOKEN}
+              api_token {env.CF_API_TOKEN_HILLION_CO_UK}
+            }
+          }
 
-          # Anubis binds its proof-of-work clearance to the client IP (read from
-          # X-Real-IP). Cloudflare rotates its edge IPs per request, so without
-          # this every request looks like a new client and gets re-challenged.
-          # Forward the true visitor IP from Cf-Connecting-Ip on both Anubis hops
-          # so challenge issuance and the pass-challenge endpoint agree.
+          # Anubis binds its proof-of-work clearance to the client IP, which it
+          # reads from X-Real-IP. Set it on both Anubis hops so challenge
+          # issuance and the pass-challenge endpoint agree.
           @anubis_assets path /.within.website/*
           reverse_proxy @anubis_assets http://${locations.services.gitea}:8923 {
-            header_up X-Real-IP {http.request.header.Cf-Connecting-Ip}
+            header_up X-Real-IP {remote_host}
           }
 
           @expensive {
@@ -95,7 +96,7 @@ in
             path_regexp ^/[^/]+/[^/]+/(blame|commits|commit|compare|graph|activity|search|src/commit|raw/commit|tree-view)(/.*)?$
           }
           reverse_proxy @expensive http://${locations.services.gitea}:8923 {
-            header_up X-Real-IP {http.request.header.Cf-Connecting-Ip}
+            header_up X-Real-IP {remote_host}
           }
 
           reverse_proxy http://${locations.services.gitea}:3000
@@ -127,8 +128,6 @@ in
             header_up Host {http.reverse_proxy.upstream.hostport}
           }
         '';
-
-        ## ACME sites
         "buildbot.hillion.co.uk".extraConfig = ''
           tls {
             dns cloudflare {
