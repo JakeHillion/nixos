@@ -76,6 +76,7 @@ in
           root * /var/www/blog.hillion.co.uk
           file_server
         '';
+        "gitea.hillion.co.uk".logFormat = "output stderr";
         "gitea.hillion.co.uk".extraConfig = ''
           tls ${./certs/gitea.hillion.co.uk.pem} ${config.age.secrets."caddy/gitea.hillion.co.uk.pem".path}
 
