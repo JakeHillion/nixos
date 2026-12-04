@@ -43,6 +43,12 @@
       enable = true;
       interface = "eth0";
     };
+    # The kernel names the NIC enp1s0. Stage 2's .link files are also used in
+    # initrd, so it is eth0 from boot.
+    systemd.network.links."10-eth0" = {
+      matchConfig.PermanentMACAddress = config.custom.network.self.mac;
+      linkConfig.Name = "eth0";
+    };
     # networkd stops accepting RAs when forwarding is on, which OTBR turns on
     # for the Thread mesh. On iot, OTBR's backbone, networkd also installs the
     # routes other border routers advertise.
