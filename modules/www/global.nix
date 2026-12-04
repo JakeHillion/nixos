@@ -76,6 +76,8 @@ in
         '';
         "gitea.hillion.co.uk".logFormat = "output stderr";
         "gitea.hillion.co.uk".extraConfig = ''
+          respond /robots.txt `${builtins.readFile ./gitea-robots.txt}` 200
+
           tls {
             dns cloudflare {
               zone_token {env.CF_ZONE_TOKEN}

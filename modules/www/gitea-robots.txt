@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /*/*/src/branch/main/
+Allow: /*/*/src/branch/master/
+Disallow: /*/*/src/
+Disallow: /*/*/tree-view/
+Disallow: /*/*/raw/
+Disallow: /*/*/media/
+Disallow: /*/*/blame/
+Disallow: /*/*/commits/
+Disallow: /*/*/compare/
+Disallow: /*/*/graph
+Disallow: /*/*/activity
+Disallow: /*/*/search
+Disallow: /*/*/archive/
+Disallow: /*/*/rss/
+Disallow: /*.rss$
+Disallow: /*.atom$
