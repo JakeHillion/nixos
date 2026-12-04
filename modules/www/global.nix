@@ -95,7 +95,7 @@ in
 
           @expensive {
             not method POST
-            path_regexp ^/[^/]+/[^/]+/(blame|commits|commit|compare|graph|activity|search|src/(commit|branch|tag)|raw/commit|tree-view)(/.*)?$
+            path_regexp ^/[^/]+/[^/]+/(blame|commits|commit|compare|graph|activity|search|src/(commit|branch|tag)|raw/commit|tree-view|archive)(/.*)?$
           }
           reverse_proxy @expensive http://${locations.services.gitea}:8923 {
             header_up X-Real-IP {remote_host}
