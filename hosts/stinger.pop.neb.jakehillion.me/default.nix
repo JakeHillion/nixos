@@ -38,36 +38,9 @@
     };
 
     # Networking
-    networking = {
-      interfaces.enp1s0 = {
-        name = "eth0";
-        ipv4.addresses = [
-          {
-            address = "10.64.50.29";
-            prefixLength = 24;
-          }
-        ];
-      };
-      # The vlan declaration auto-creates an empty networking.interfaces.eth0
-      # entry; in nixpkgs 26.05's strict initrd networkd generator that
-      # produced a second `40-eth0` network claiming DHCP=yes (no addresses)
-      # while the enp1s0 rename produced DHCP=no. Pin both to no.
-      interfaces.eth0.useDHCP = false;
-      defaultGateway = "10.64.50.1";
-      vlans = {
-        iot = {
-          id = 2;
-          interface = "eth0";
-        };
-      };
-      interfaces.iot = {
-        ipv4.addresses = [
-          {
-            address = "10.239.19.8";
-            prefixLength = 24;
-          }
-        ];
-      };
+    custom.networking.host = {
+      enable = true;
+      interface = "eth0";
     };
     # Force-accept RAs on eth0 despite forwarding=1 (set by OTBR for the
     # Thread mesh). Without this, eth0 ignores RAs and never SLAACs.
