@@ -68,8 +68,6 @@ in
   "modules/services/gitea/security_secret_key.age".publicKeys = jake_users ++ [ neb.cx.boron ];
   "modules/services/gitea/security_internal_token.age".publicKeys = jake_users ++ [ neb.cx.boron ];
 
-  "modules/services/gitea/actions/boron.age".publicKeys = jake_users ++ [ neb.cx.boron ];
-
   # HomeAssistant Secrets
   "secrets/homeassistant/secrets.yaml.age".publicKeys = jake_users ++ [ neb.pop.stinger ];
   "modules/services/homeassistant/pdu_password.age".publicKeys = [ neb.pop.stinger ];
