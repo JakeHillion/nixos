@@ -64,12 +64,6 @@
       locations.autoServe = true;
       www.global.enable = true;
       services = {
-        gitea.actions = {
-          enable = true;
-          tokenSecret = ../../modules/services/gitea/actions/boron.age;
-          capacity = 1;
-          dockerMemoryHigh = 12 * 1024 * 1024 * 1024; # 8 GiB
-        };
         matrix.mautrix_discord = true;
       };
     };
