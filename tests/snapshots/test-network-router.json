@@ -307,7 +307,7 @@
     "40-dmz.netdev": "[NetDev]\nKind=vlan\nName=dmz\n\n[VLAN]\nId=6\n\n",
     "40-dmz.network": "[Match]\nName=dmz\n\n[Network]\nDHCP=no\nIPv6PrivacyExtensions=kernel\nAddress=10.214.61.1/24\nAddress=fe80::1/64\n\n[Route]\nDestination=51.194.133.160/29\n\n[Route]\nDestination=2a11:2646:14b6:2::/64\n\n",
     "40-enp1s0f0.network": "[Match]\nName=enp1s0f0\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=no\nIPv6PrivacyExtensions=kernel\nVLAN=openclaw\nVLAN=lan\nVLAN=iot\nVLAN=dmz\nVLAN=cellular\nVLAN=cameras\n\n",
-    "40-enp2s0.network": "[Match]\nName=enp2s0\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=yes\nIPv6PrivacyExtensions=kernel\n\n[DHCPv4]\nUseDNS=false\n\n",
+    "40-enp2s0.network": "[Match]\nName=enp2s0\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=yes\nIPv6PrivacyExtensions=kernel\n\n[RoutingPolicyRule]\nDestinationPort=7654\nIPProtocol=tcp\nIncomingInterface=lo\nTable=gnetwork\nTo=138.201.252.214/32\n\n[RoutingPolicyRule]\nDestinationPort=7654\nIPProtocol=tcp\nIncomingInterface=lo\nTable=gnetwork\nTo=37.27.136.99/32\n\n[RoutingPolicyRule]\nDestinationPort=7654\nIPProtocol=tcp\nIncomingInterface=lo\nTable=gnetwork\nTo=80.229.251.26/32\n\n[Route]\nGateway=_dhcp4\nTable=gnetwork\n\n[DHCPv4]\nUseDNS=false\n\n",
     "40-enp3s0.network": "[Match]\nName=enp3s0\n\n[Network]\nDHCP=yes\nIPv6PrivacyExtensions=kernel\n\n[DHCPv4]\nRouteMetric=8192\nUseDNS=false\n\n",
     "40-iot.netdev": "[NetDev]\nKind=vlan\nName=iot\n\n[VLAN]\nId=2\n\n",
     "40-iot.network": "[Match]\nName=iot\n\n[Network]\nDHCP=no\nIPv6PrivacyExtensions=kernel\nAddress=10.239.19.1/24\nAddress=fd57:5aa6:c07e::1/64\n\n",
