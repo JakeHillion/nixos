@@ -390,6 +390,8 @@ in
           prefetch = true;
           prefetch-key = true;
 
+          statistics-interval = 300;
+
           # UniFi devices look up the bare hostname `unifi`; point it at the
           # controller's public name so there's no hardcoded IP here. `redirect`
           # (not `transparent`) makes unbound resolve the CNAME target to an

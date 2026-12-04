@@ -38,8 +38,8 @@ net.lan.ipv4 = "10.64.50.28"
 
 ["stinger.pop"]
 mac = "7c:83:34:be:30:dd"
-net.lan = { ipv4 = "10.64.50.29", address = "static" }
-net.iot = { ipv4 = "10.239.19.8", tagged = true, address = "static" }
+net.lan.ipv4 = "10.64.50.29"
+net.iot = { ipv4 = "10.239.19.8", tagged = true }
 
 ["maverick.cx"]
 mac = "38:05:25:34:02:37"
