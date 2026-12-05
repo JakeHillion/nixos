@@ -181,8 +181,10 @@ in
       preStart = ''
         install -d -m 0700 ${home}/.pi/agent ${home}/.config/jj
         install -d ${home}/.pi/agent/{extensions,agents,skills} ${home}/state
-        # Pi saves its own fields into settings.json
-        ${lib.getExe pkgs.piPackages.merge-settings} ${settings} ${home}/.pi/agent/settings.json
+        # Seed mutable settings, rather than making Pi's runtime state a store link.
+        if [ ! -e ${home}/.pi/agent/settings.json ]; then
+          install -m 0600 ${settings} ${home}/.pi/agent/settings.json
+        fi
         ln -sfn ${jjConfig} ${home}/.config/jj/config.toml
         ln -sfn ${pkgs.piPackages.background-subagents} ${home}/.pi/agent/extensions/subagent
         ln -sfn ${pkgs.piPackages.loop} ${home}/.pi/agent/extensions/loop

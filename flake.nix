@@ -107,7 +107,6 @@
           "piPackages"."pi-web-access" = final.callPackage ./pkgs/pi-web-access.nix { };
           "piPackages"."background-subagents" = final.callPackage ./pkgs/pi-background-subagents { };
           "piPackages"."loop" = final.callPackage ./pkgs/pi-loop { };
-          "piPackages"."merge-settings" = final.callPackage ./pkgs/pi-merge-settings { };
         })
       ];
       mkSystem = import ./lib/mkSystem.nix { inherit inputs; };

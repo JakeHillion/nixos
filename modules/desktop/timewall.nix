@@ -26,7 +26,7 @@ let
     export TIMEWALL_CONFIG_DIR=${mkConfigDir { setter.command = ["${pkgs.coreutils}/bin/true"]; }}
     export TIMEWALL_CACHE_DIR=$out
 
-    ${pkgs.unstable.timewall}/bin/timewall set -v ${cfg.wallpaper}
+    ${pkgs.timewall}/bin/timewall set -v ${cfg.wallpaper}
   '';
 in
 {
@@ -74,7 +74,7 @@ in
         TIMEWALL_CONFIG_DIR = "${mkConfigDir { setter.command = [ "ln" "-fs" "%f" "current_wall" ]; }}";
       };
       script = ''
-        ${pkgs.unstable.timewall}/bin/timewall set -v -d
+        ${pkgs.timewall}/bin/timewall set -v -d
       '';
     };
 
@@ -87,7 +87,7 @@ in
             "TIMEWALL_CACHE_DIR=${cache}"
             "TIMEWALL_CONFIG_DIR=${mkConfigDir { setter.command = [ "${pkgs.sway}/bin/swaymsg" "output * bg %f fill" ]; }}"
           ];
-          ExecStart = "${pkgs.unstable.timewall}/bin/timewall set -v -d";
+          ExecStart = "${pkgs.timewall}/bin/timewall set -v -d";
         };
 
         Install.WantedBy = [ "default.target" ];
