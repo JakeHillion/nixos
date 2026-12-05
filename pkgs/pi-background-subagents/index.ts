@@ -73,7 +73,10 @@ export default function (pi: ExtensionAPI) {
           if (signal?.aborted) abort();
 
           let failedToStop: unknown;
-          const execution = tool.execute(toolCallId, args, controller.signal, undefined, ctx).catch((error) => {
+          const execution = tool.execute(toolCallId, args, controller.signal, undefined, ctx).then((result) => ({
+            ...result,
+            isError: result.details?.isError ?? false,
+          })).catch((error) => {
             if (controller.signal.aborted && error?.name !== "AbortError") failedToStop = error;
             return {
               content: [{ type: "text" as const, text: String(error) }],

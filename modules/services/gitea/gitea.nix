@@ -163,7 +163,6 @@ in
 
       settings = {
         server = {
-          DOMAIN = "gitea.hillion.co.uk";
           HTTP_PORT = cfg.httpPort;
           ROOT_URL = "https://gitea.hillion.co.uk/";
           OFFLINE_MODE = false;
