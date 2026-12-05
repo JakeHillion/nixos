@@ -51,6 +51,7 @@ let
     video = { enabled = false; };
     pdf = { enabled = false; };
   };
+  piSettingsFile = pkgs.writeText "pi-settings.json" (builtins.toJSON piSettings);
   piSettings = {
     lastChangelogVersion = piPackage.version;
     defaultProvider = "llm-proxy";
@@ -95,6 +96,7 @@ in
     custom.impermanence = lib.mkIf config.custom.impermanence.enable {
       userExtraFiles.${user} = [
         ".pi/agent/auth.json"
+        ".pi/agent/settings.json"
         ".pi/agent/trust.json"
       ];
       userExtraDirs.${user} = [ ".pi/agent/sessions" ];
@@ -109,7 +111,7 @@ in
       mode = "0400";
     };
 
-    home-manager.users.${user} = {
+    home-manager.users.${user} = { lib, ... }: {
       home = {
         packages = [ piPackage ];
         sessionVariables = {
@@ -119,10 +121,7 @@ in
       };
 
       home.file = {
-        ".pi/agent/settings.json" = {
-          text = builtins.toJSON piSettings;
-          force = true;
-        };
+        ".pi/agent/AGENTS.md".source = ./AGENTS.md;
         ".pi/agent/models.json" = {
           text = builtins.toJSON piModels;
           force = true;
@@ -140,6 +139,11 @@ in
           force = true;
         };
       };
+
+      # Pi saves its own fields, such as deviceId, into settings.json
+      home.activation.pi-settings = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        run ${lib.getExe pkgs.piPackages.merge-settings} ${piSettingsFile} "$(${pkgs.coreutils}/bin/readlink -f "$HOME/.pi/agent/settings.json")"
+      '';
     };
   };
 }
