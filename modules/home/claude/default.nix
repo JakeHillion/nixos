@@ -40,7 +40,6 @@ in
 
   config = lib.mkIf cfg.enable {
     custom.impermanence = lib.mkIf config.custom.impermanence.enable {
-      userExtraFiles.${user} = [ ".claude.json" ];
       userExtraDirs.${user} = [ ".claude" ];
     };
 
@@ -63,8 +62,15 @@ in
       "claude-code/.claude/skills/megamerge-place/SKILL.md".source = ./megamerge-place-skill/SKILL.md;
     };
 
-    home-manager.users.${user} = {
+    home-manager.users.${user} = { lib, ... }: {
       home.file.".claude/CLAUDE.md".source = ./global-instructions.md;
+
+      # Claude Code saves ~/.claude.json by renaming a new file over the target
+      # of a symlink it follows only once, so the link must point straight at
+      # persistent storage.
+      home.activation.claude-json = lib.mkIf config.custom.impermanence.enable (lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        run ${pkgs.coreutils}/bin/ln -sfn ${config.custom.impermanence.base}/users/${user}/.claude.json "$HOME/.claude.json"
+      '');
 
       # Disable zoxide cd hook inside Claude Code subshells to avoid cd breakage.
       # Claude Code sets CLAUDECODE=1 in all subprocesses it spawns (Bash tool,
