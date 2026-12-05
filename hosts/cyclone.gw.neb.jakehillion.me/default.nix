@@ -160,6 +160,9 @@ in
         iifname "lan" oifname "openclaw" ip daddr ${devices."fanboy.cx".net.openclaw.ipv4} udp dport 4242 counter accept comment "LAN to fanboy Nebula"
         iifname "openclaw" oifname "lan" ct state { established, related } counter accept comment "Established back from openclaw"
 
+        iifname "lan" oifname "iot" ip saddr ${devices."maverick.cx".net.lan.ipv4} ip daddr ${devices."3dprinter".net.iot.ipv4} counter accept comment "Maverick to 3D printer"
+        iifname "iot" oifname "lan" ip saddr ${devices."3dprinter".net.iot.ipv4} ip daddr ${devices."maverick.cx".net.lan.ipv4} ct state { established, related } counter accept comment "3D printer to Maverick established"
+
         # Olilo IPv6: LAN only, stateful
         meta nfproto ipv6 iifname "lan" oifname "olilo" counter accept comment "LAN to Olilo IPv6"
         meta nfproto ipv6 iifname "olilo" oifname "lan" ct state { established, related } counter accept comment "Olilo IPv6 to LAN established"
