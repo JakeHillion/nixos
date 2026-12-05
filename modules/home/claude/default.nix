@@ -5,6 +5,7 @@ let
 
   claudeSettings = {
     remoteControlAtStartup = false;
+    permissions.defaultMode = "auto";
     attribution = {
       commit = "";
       pr = "";
@@ -43,12 +44,6 @@ in
       userExtraDirs.${user} = [ ".claude" ];
     };
 
-    age.secrets."claude/context7-api-key" = {
-      rekeyFile = ./context7-api-key.age;
-      owner = user;
-      mode = "0400";
-    };
-
     # Lets agents read, write and rekey agent-tier secrets (*.agent.age) with
     # agent-secret. See the "Secret management" section of README.md.
     age.secrets."claude/agent-identity" = {
@@ -70,23 +65,6 @@ in
 
     home-manager.users.${user} = {
       home.file.".claude/CLAUDE.md".source = ./global-instructions.md;
-
-      # Merge Context7 MCP server into ~/.claude.json at activation time
-      home.activation.claude-mcp-servers = ''
-        apiKey=$(${pkgs.coreutils}/bin/cat ${lib.escapeShellArg config.age.secrets."claude/context7-api-key".path})
-        target="$HOME/.claude.json"
-        [ -L "$target" ] && target=$(${pkgs.coreutils}/bin/readlink -f "$target")
-        [ -f "$target" ] || echo '{}' > "$target"
-
-        ${pkgs.jq}/bin/jq \
-          --arg key "$apiKey" \
-          '.mcpServers.context7 = {
-            "type": "http",
-            "url": "https://mcp.context7.com/mcp",
-            "headers": { "CONTEXT7_API_KEY": $key }
-          }' "$target" > "$target.tmp"
-        ${pkgs.coreutils}/bin/mv "$target.tmp" "$target"
-      '';
 
       # Disable zoxide cd hook inside Claude Code subshells to avoid cd breakage.
       # Claude Code sets CLAUDECODE=1 in all subprocesses it spawns (Bash tool,
