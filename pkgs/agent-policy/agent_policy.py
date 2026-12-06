@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic policy for coding agents' tool calls.
 
-Each call is either denied with a reason the agent can act on, or passed on
-to the agent's own permission checks.
+A call the policy objects to is denied with a reason the agent can act on.
+Any other call is left to the agent's own permission checks.
 """
 
 import argparse
@@ -10,20 +10,6 @@ import json
 import os
 import shlex
 import sys
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class Verdict:
-    decision: str
-    reason: str = ""
-
-
-PASS = Verdict("pass")
-
-
-def deny(reason):
-    return Verdict("deny", reason)
 
 
 PUNCTUATION = "();<>|&\n"
@@ -122,10 +108,10 @@ def repo_flag_paths(argv):
     return paths
 
 
-def bash_verdict(command, cwd):
+def bash_denial(command, cwd):
     commands = parse(command)
     if commands is None:
-        return PASS
+        return None
 
     nix_build_or_run = False
     for argv in commands:
@@ -133,7 +119,7 @@ def bash_verdict(command, cwd):
         if sub in ("build", "run"):
             nix_build_or_run = True
         if sub == "build" and "--no-link" not in argv:
-            return deny(
+            return (
                 "Run nix build with --no-link, so it leaves no result "
                 "symlink behind."
             )
@@ -143,7 +129,7 @@ def bash_verdict(command, cwd):
             and git_subcommand(argv) == "commit"
             and os.path.isdir(os.path.join(cwd, ".jj"))
         ):
-            return deny(
+            return (
                 "This repository uses Jujutsu (jj), not Git. Use 'jj commit "
                 "-m \"...\"' instead of 'git commit'. DO NOT use 'jj "
                 "describe', it is not a replacement for 'git commit'. See the "
@@ -155,24 +141,25 @@ def bash_verdict(command, cwd):
                 os.path.join(cwd, os.path.expanduser(path))
             )
             if resolved == os.path.realpath(cwd):
-                return deny(
+                return (
                     "Redundant -C/-R flag: the path is already the working "
                     "directory. Run the command without it."
                 )
 
     if nix_build_or_run and has_unquoted_flake_ref(command):
-        return deny(
+        return (
             "Quote flake references, like '.#attr', so the shell passes "
             "them through unchanged."
         )
 
-    return PASS
+    return None
 
 
-def decide(tool, tool_input, cwd):
+def denial(tool, tool_input, cwd):
+    """The reason to deny a tool call, or None to leave it alone."""
     if tool == "bash":
-        return bash_verdict(tool_input.get("command", ""), cwd)
-    return PASS
+        return bash_denial(tool_input.get("command", ""), cwd)
+    return None
 
 
 CLAUDE_TOOLS = {"Bash": "bash"}
@@ -181,14 +168,13 @@ CLAUDE_TOOLS = {"Bash": "bash"}
 def claude_hook(stdin, stderr):
     event = json.load(stdin)
     tool = CLAUDE_TOOLS.get(event.get("tool_name"))
-    verdict = decide(
+    reason = denial(
         tool, event.get("tool_input", {}), event.get("cwd") or os.getcwd()
     )
-
-    if verdict.decision == "deny":
-        stderr.write(verdict.reason)
-        return 2
-    return 0
+    if reason is None:
+        return 0
+    stderr.write(reason)
+    return 2
 
 
 def main():

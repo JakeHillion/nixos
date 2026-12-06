@@ -4,12 +4,7 @@ import os
 import tempfile
 import unittest
 
-from agent_policy import (
-    PASS,
-    bash_verdict,
-    claude_hook,
-    decide,
-)
+from agent_policy import bash_denial, claude_hook, denial
 
 
 class Dirs(unittest.TestCase):
@@ -21,32 +16,32 @@ class Dirs(unittest.TestCase):
         os.makedirs(self.plain)
         os.makedirs(os.path.join(self.jj, ".jj"))
 
-    def assertDenied(self, verdict, *fragments):
-        self.assertEqual(verdict.decision, "deny")
+    def assertDenied(self, reason, *fragments):
+        self.assertIsNotNone(reason)
         for fragment in fragments:
-            self.assertIn(fragment, verdict.reason)
+            self.assertIn(fragment, reason)
 
 
 class NixTest(Dirs):
     def test_nix_build_with_no_link_passes(self):
-        self.assertEqual(
-            bash_verdict("nix build --no-link '.#foo'", self.plain), PASS
+        self.assertIsNone(
+            bash_denial("nix build --no-link '.#foo'", self.plain)
         )
 
     def test_nix_build_without_no_link_is_denied(self):
         for cmd in ("nix build '.#foo'", "ls && nix build '.#foo'"):
             with self.subTest(cmd=cmd):
-                self.assertDenied(bash_verdict(cmd, self.plain), "--no-link")
+                self.assertDenied(bash_denial(cmd, self.plain), "--no-link")
 
     def test_unquoted_flake_ref_is_denied(self):
         self.assertDenied(
-            bash_verdict(
+            bash_denial(
                 "nix build --no-link --print-out-paths .#foo", self.plain
             ),
             "Quote flake references",
         )
         self.assertDenied(
-            bash_verdict("nix run .#generate-snapshots", self.plain),
+            bash_denial("nix run .#generate-snapshots", self.plain),
             "Quote flake references",
         )
 
@@ -57,17 +52,13 @@ class NixTest(Dirs):
             "'.#nixosConfigurations.\"host\".config'",
         ):
             with self.subTest(ref=ref):
-                self.assertEqual(
-                    bash_verdict(f"nix run {ref}", self.plain), PASS
-                )
+                self.assertIsNone(bash_denial(f"nix run {ref}", self.plain))
 
     def test_unquoted_flake_ref_outside_nix_passes(self):
-        self.assertEqual(bash_verdict("echo .#foo", self.plain), PASS)
+        self.assertIsNone(bash_denial("echo .#foo", self.plain))
 
     def test_nix_build_in_quotes_is_not_nix(self):
-        self.assertEqual(
-            bash_verdict("echo 'nix build .#foo'", self.plain), PASS
-        )
+        self.assertIsNone(bash_denial("echo 'nix build .#foo'", self.plain))
 
 
 class GitCommitTest(Dirs):
@@ -78,13 +69,13 @@ class GitCommitTest(Dirs):
             "git -c user.name=x commit",
         ):
             with self.subTest(cmd=cmd):
-                self.assertDenied(bash_verdict(cmd, self.jj), "jj commit")
+                self.assertDenied(bash_denial(cmd, self.jj), "jj commit")
 
     def test_git_commit_outside_jj_passes(self):
-        self.assertEqual(bash_verdict("git commit -m x", self.plain), PASS)
+        self.assertIsNone(bash_denial("git commit -m x", self.plain))
 
     def test_other_git_commands_pass(self):
-        self.assertEqual(bash_verdict("git log --grep commit", self.jj), PASS)
+        self.assertIsNone(bash_denial("git log --grep commit", self.jj))
 
 
 class RepoFlagTest(Dirs):
@@ -97,25 +88,23 @@ class RepoFlagTest(Dirs):
             f"jj -R '{self.plain}' log",
         ):
             with self.subTest(cmd=cmd):
-                self.assertDenied(bash_verdict(cmd, self.plain), "Redundant")
+                self.assertDenied(bash_denial(cmd, self.plain), "Redundant")
 
     def test_other_directories_pass(self):
-        self.assertEqual(
-            bash_verdict(f"git -C {self.jj} status", self.plain), PASS
-        )
+        self.assertIsNone(bash_denial(f"git -C {self.jj} status", self.plain))
 
 
 class ParseTest(Dirs):
     def test_unparseable_command_passes(self):
-        self.assertEqual(bash_verdict("echo 'unterminated", self.plain), PASS)
+        self.assertIsNone(bash_denial("echo 'unterminated", self.plain))
 
     def test_env_assignments_are_skipped(self):
         self.assertDenied(
-            bash_verdict("FOO=1 git commit", self.jj), "jj commit"
+            bash_denial("FOO=1 git commit", self.jj), "jj commit"
         )
 
     def test_newline_separates_commands(self):
-        self.assertDenied(bash_verdict("ls\ngit commit", self.jj), "jj commit")
+        self.assertDenied(bash_denial("ls\ngit commit", self.jj), "jj commit")
 
 
 class ClaudeHookTest(Dirs):
@@ -148,7 +137,7 @@ class ClaudeHookTest(Dirs):
         )
 
     def test_unknown_tool_passes(self):
-        self.assertEqual(decide(None, {}, self.plain), PASS)
+        self.assertIsNone(denial(None, {}, self.plain))
 
 
 if __name__ == "__main__":
