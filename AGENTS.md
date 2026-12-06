@@ -390,7 +390,7 @@ CI is **not** a standalone workflow file — it is driven by **buildbot-nix**, t
 
 - **`formatting`** — a treefmt check (`(treefmtEval pkgs).config.build.check self`). This is the CI equivalent of `nix fmt`: treefmt runs `nixpkgs-fmt` (Nix), `gofumpt`, `black`, and `rustfmt` per `flake.nix`'s `treefmtEval`. An unformatted tree fails CI.
 - **`nixos-<fqdn>`** — the toplevel of every host whose `system` matches the build system, with `configurationRevision` zeroed. This is effectively `nix build '.#nixosConfigurations."<fqdn>".config.system.build.toplevel'` for the whole fleet, so any host that stops evaluating fails CI.
-- **`opencode-plugin`** and the **`./tests`** module tests (x86_64-linux only) — snapshot-verified NixOS module tests, regenerable via `nix run .#generate-snapshots`.
+- **`agent-policy`** and the **`./tests`** module tests (x86_64-linux only) — snapshot-verified NixOS module tests, regenerable via `nix run .#generate-snapshots`.
 
 Because every host's toplevel is a check, a config change that breaks *any* host — not just the one you touched — fails CI. Targeted local `nix build` for the affected host(s) is the fast feedback loop; full CI is the comprehensive one.
 

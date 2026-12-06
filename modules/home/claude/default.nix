@@ -10,7 +10,10 @@ let
 
   claudeSettings = {
     remoteControlAtStartup = false;
-    permissions.defaultMode = "auto";
+    permissions = {
+      defaultMode = "auto";
+      allow = [ "Bash(nix build *)" ];
+    };
     attribution = {
       commit = "";
       pr = "";
@@ -33,7 +36,7 @@ let
           hooks = [
             {
               type = "command";
-              command = "${pkgs.opencode-plugin}/bin/claude-hook-shim";
+              command = "${lib.getExe pkgs.agent-policy} claude-hook";
             }
           ];
         }
