@@ -133,6 +133,10 @@ in
 
       home.file = {
         ".pi/agent/AGENTS.md".source = ./AGENTS.md;
+        ".pi/agent/skills" = {
+          source = ../../../skills/generic;
+          recursive = true;
+        };
         ".pi/agent/models.json" = {
           text = builtins.toJSON piModels;
           force = true;

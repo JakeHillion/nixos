@@ -3,6 +3,11 @@ let
   cfg = config.custom.home.claude;
   user = config.custom.user;
 
+  claudeSkills = pkgs.symlinkJoin {
+    name = "claude-code-skills";
+    paths = [ ../../../skills/generic ../../../skills/claude ];
+  };
+
   claudeSettings = {
     remoteControlAtStartup = false;
     permissions.defaultMode = "auto";
@@ -55,11 +60,7 @@ in
     # leaves ~/.claude/settings.json for Claude Code to save its choices in.
     environment.etc = {
       "claude-code/managed-settings.json".text = builtins.toJSON claudeSettings;
-      "claude-code/.claude/skills/commit/SKILL.md".source = ./commit-skill/SKILL.md;
-      "claude-code/.claude/skills/github-fetch/SKILL.md".source = ./github-fetch-skill/SKILL.md;
-      "claude-code/.claude/skills/megamerge/SKILL.md".source = ./megamerge-skill/SKILL.md;
-      "claude-code/.claude/skills/megamerge-sync/SKILL.md".source = ./megamerge-sync-skill/SKILL.md;
-      "claude-code/.claude/skills/megamerge-place/SKILL.md".source = ./megamerge-place-skill/SKILL.md;
+      "claude-code/.claude/skills".source = claudeSkills;
     };
 
     home-manager.users.${user} = { lib, ... }: {
