@@ -121,12 +121,13 @@ in
 
   config = lib.mkIf cfg.enable {
     custom.services.llm_proxy.providers = {
-      digitalocean = lib.mkDefault {
-        url = "https://inference.do-ai.run/v1";
-        apiKeyCredential = "digitalocean-api-key";
-        apiKeyFile = config.age.secrets."llm-proxy/digitalocean-api-key".path;
+      featherless = lib.mkDefault {
+        url = "https://api.featherless.ai/v1";
+        apiKeyCredential = "featherless-api-key";
+        apiKeyFile = config.age.secrets."llm-proxy/featherless-api-key".path;
         models = {
-          "deepseek/deepseek-v4-flash-0731" = "deepseek-v4-flash-0731";
+          "deepseek/deepseek-v4-flash-0731" = "deepseek-ai/DeepSeek-V4-Flash-0731";
+          "qwen/qwen4-35b-a3b" = "Qwen/Qwen4-35B-A3B";
         };
       };
       fireworks = lib.mkDefault {
@@ -155,8 +156,8 @@ in
       };
     };
 
-    age.secrets."llm-proxy/digitalocean-api-key" = {
-      rekeyFile = ./digitalocean.age;
+    age.secrets."llm-proxy/featherless-api-key" = {
+      rekeyFile = ./featherless.age;
     };
     age.secrets."llm-proxy/fireworks-api-key" = {
       rekeyFile = ./fireworks.age;
