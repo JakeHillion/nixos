@@ -1,5 +1,12 @@
 # nixos
 
+### Agent skills
+
+Add a directory named after the skill with a `SKILL.md` and any supporting files.
+Use [`skills/generic/`](skills/generic) for skills shared by Claude Code and Pi,
+or [`skills/claude/`](skills/claude) for skills that rely on Claude Code features.
+Both directories are picked up automatically on the next system switch.
+
 ### Secret management
 
 Two secret mechanisms coexist in this repo. They store, register, and rekey differently, so before working with any `.age` file identify which one it uses.
