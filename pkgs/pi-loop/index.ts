@@ -12,6 +12,7 @@ export default function (pi: ExtensionAPI) {
     mode: "dynamic" | "interval" | "once";
     interval?: number;
     due: number;
+    byAgent: boolean;
   };
   const jobs = new Map<string, Job>();
   let nextId = 0;
@@ -49,7 +50,7 @@ export default function (pi: ExtensionAPI) {
     timer = setTimeout(tick, Math.min(MAX_TIMEOUT_MS, Math.max(minimumDelay, next.due - Date.now(), 0)));
     timer.unref();
   }
-  function start(prompt: string, seconds?: number, once = false) {
+  function start(prompt: string, byAgent: boolean, seconds?: number, once = false) {
     if (!prompt.trim()) throw new Error("A prompt is required.");
     const delay = seconds === undefined ? undefined : milliseconds(seconds);
     const job: Job = {
@@ -57,6 +58,7 @@ export default function (pi: ExtensionAPI) {
       mode: once ? "once" : seconds === undefined ? "dynamic" : "interval",
       interval: once ? undefined : delay,
       due: Date.now() + (once ? delay! : 0),
+      byAgent,
     };
     jobs.set(job.id, job);
     arm();
@@ -90,7 +92,16 @@ export default function (pi: ExtensionAPI) {
     const instruction = job.mode === "dynamic"
       ? ` \n\n[Dynamic loop ${job.id}: use schedule_wakeup with loopId "${job.id}" to choose the next delay, replacing the default 60-second fallback. Cancel with loop action=cancel id=${job.id}.]`
       : "";
-    pi.sendUserMessage(job.prompt + instruction, { deliverAs: "followUp", expandPromptTemplates: true });
+    // A prompt the agent scheduled is not the user's words, so it is not sent as a user
+    // message, which pi-permissions takes as the user's authority.
+    if (job.byAgent) {
+      pi.sendMessage(
+        { customType: "scheduled-prompt", content: [{ type: "text", text: job.prompt + instruction }], display: true },
+        { deliverAs: "followUp", triggerTurn: true },
+      );
+    } else {
+      pi.sendUserMessage(job.prompt + instruction, { deliverAs: "followUp", expandPromptTemplates: true });
+    }
   }
   function clear() {
     if (timer !== undefined) clearTimeout(timer);
@@ -128,7 +139,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_callId, args, _signal, _onUpdate, context) {
       if (args.action === "start") {
         requirePersistent(context);
-        const job = start(args.prompt ?? "", args.intervalSeconds);
+        const job = start(args.prompt ?? "", true, args.intervalSeconds);
         return result(`Loop ${job.id} started. It will run when this turn finishes. ${job.mode === "dynamic" ? "Choose each subsequent delay with schedule_wakeup and this loopId; otherwise it retries after 60 seconds." : "Missed ticks coalesce rather than accumulating."}`);
       }
       if (args.action === "cancel") cancel(args.id ?? "");
@@ -155,7 +166,7 @@ export default function (pi: ExtensionAPI) {
         arm();
         return result(`Loop ${job.id} wakes at ${new Date(job.due).toISOString()}. ${args.reason ?? ""}`);
       }
-      const job = start(args.prompt ?? "", args.delaySeconds, true);
+      const job = start(args.prompt ?? "", true, args.delaySeconds, true);
       return result(`One-off prompt ${job.id} scheduled. Cancel with loop action=cancel id=${job.id}.`);
     },
   });
@@ -180,7 +191,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error("Use a whole-number duration with s, m, h or d, followed by a prompt (for example: /loop 5m review changes).");
       }
       const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
-      const job = match ? start(input.slice(first.length).trim(), Number(match[1]) * units[match[2]]) : start(input);
+      const job = match ? start(input.slice(first.length).trim(), false, Number(match[1]) * units[match[2]]) : start(input, false);
       context.ui.notify(`Loop ${job.id} started (${job.mode}). Cancel: /loop cancel ${job.id}`, "info");
     },
   });
