@@ -60,10 +60,10 @@ let
     # Restrict the default (/model picker) scoped list to just these models;
     # Tab in the picker still reveals the full "all" list.
     enabledModels = [
+      "gpt-6.2-astra"
       "gpt-6.2-sol"
-      "gpt-5.6-sol"
-      "gpt-5.6-terra"
-      "gpt-5.6-luna"
+      "gpt-6.1-terra"
+      "gpt-6-luna"
       "deepseek/deepseek-v4-flash-0731"
       "qwen/qwen4-35b-a3b"
     ];
