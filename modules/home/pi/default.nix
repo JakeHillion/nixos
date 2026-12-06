@@ -53,39 +53,50 @@ let
   };
   piSettings = {
     lastChangelogVersion = piPackage.version;
-    defaultProvider = "llm-proxy";
-    defaultModel = "deepseek/deepseek-v4-flash-0731";
-    defaultThinkingLevel = "max";
+    defaultProvider = "openai";
+    defaultModel = "gpt-6.2-sol";
+    defaultThinkingLevel = "high";
     enableInstallTelemetry = false;
     # Restrict the default (/model picker) scoped list to just these models;
-    # Tab in the picker still reveals the full "all" list when a GPT model is wanted.
+    # Tab in the picker still reveals the full "all" list.
     enabledModels = [
+      "gpt-6.2-sol"
       "gpt-5.6-sol"
       "gpt-5.6-terra"
       "gpt-5.6-luna"
       "deepseek/deepseek-v4-flash-0731"
+      "qwen/qwen4-35b-a3b"
     ];
   };
-  # DeepSeek V4-Flash-0731 supports reasoning_effort in {off, low, high, max}
-  # (per the upstream HF/Fireworks model cards). "medium"/"minimal" are not
-  # valid, so null them out to hide the unsupported thinking levels.
   piModels.providers.llm-proxy = {
     baseUrl = "http://127.0.0.1:9100/v1/batch/30000";
     api = "openai-completions";
     apiKey = "unused";
-    models = [{
-      id = "deepseek/deepseek-v4-flash-0731";
-      contextWindow = 1000000;
-      reasoning = true;
-      compat = { thinkingFormat = "deepseek"; };
-      thinkingLevelMap = {
-        minimal = null;
-        low = "low";
-        medium = null;
-        high = "high";
-        max = "max";
-      };
-    }];
+    models = [
+      {
+        id = "deepseek/deepseek-v4-flash-0731";
+        contextWindow = 262144;
+        reasoning = true;
+        compat = { thinkingFormat = "deepseek"; };
+        # DeepSeek V4-Flash-0731 supports reasoning_effort in {off, low, high, max}
+        # (per the upstream HF/Fireworks model cards). "medium"/"minimal" are not
+        # valid, so null them out to hide the unsupported thinking levels.
+        thinkingLevelMap = {
+          minimal = null;
+          low = "low";
+          medium = null;
+          high = "high";
+          max = "max";
+        };
+      }
+      {
+        id = "qwen/qwen4-35b-a3b";
+        contextWindow = 1048576;
+        reasoning = true;
+        input = [ "text" "image" ];
+        compat = { thinkingFormat = "qwen-chat-template"; };
+      }
+    ];
   };
 in
 {
