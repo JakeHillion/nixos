@@ -107,6 +107,7 @@
           "piPackages"."pi-web-access" = final.callPackage ./pkgs/pi-web-access.nix { };
           "piPackages"."background-subagents" = final.callPackage ./pkgs/pi-background-subagents { };
           "piPackages"."loop" = final.callPackage ./pkgs/pi-loop { };
+          "piPackages"."permissions" = final.callPackage ./pkgs/pi-permissions { };
           "piPackages"."merge-settings" = final.callPackage ./pkgs/pi-merge-settings { };
         })
       ];
@@ -254,6 +255,7 @@
           {
             checks = {
               agent-policy = pkgs.agent-policy;
+              pi-permissions = pkgs.piPackages.permissions;
               installer-iso = installerIso;
             } // nixosMachines;
 

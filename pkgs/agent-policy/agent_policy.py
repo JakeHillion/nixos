@@ -177,11 +177,23 @@ def claude_hook(stdin, stderr):
     return 2
 
 
+def pi(stdin, stderr):
+    call = json.load(stdin)
+    reason = denial(call["tool"], call["input"], call["cwd"])
+    if reason is None:
+        return 0
+    stderr.write(reason)
+    return 2
+
+
+ADAPTERS = {"claude-hook": claude_hook, "pi": pi}
+
+
 def main():
     parser = argparse.ArgumentParser(prog="agent-policy")
-    parser.add_argument("adapter", choices=["claude-hook"])
-    parser.parse_args()
-    sys.exit(claude_hook(sys.stdin, sys.stderr))
+    parser.add_argument("adapter", choices=ADAPTERS)
+    args = parser.parse_args()
+    sys.exit(ADAPTERS[args.adapter](sys.stdin, sys.stderr))
 
 
 if __name__ == "__main__":

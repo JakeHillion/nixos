@@ -20,15 +20,16 @@
  	return results;
  }
  
-@@ -314,6 +318,7 @@
+@@ -314,6 +318,8 @@
  interface DispatchDefaults {
  	model?: string;
  	thinkingLevel?: ThinkingLevel;
++	rootSession?: string;
 +	sessionDir?: string;
  }
  
  interface ProcessOutcome {
-@@ -386,7 +391,9 @@
+@@ -386,7 +392,10 @@
  		);
  	}
  
@@ -36,10 +37,11 @@
 +	const args: string[] = dispatchDefaults.sessionDir
 +		? ["--mode", "json", "-p", "--session-dir", dispatchDefaults.sessionDir]
 +		: ["--mode", "json", "-p", "--no-session"];
++	if (dispatchDefaults.rootSession) args.push(`--permission-root-session=${dispatchDefaults.rootSession}`);
  	const inheritsDispatchConfig = !agent.model;
  	const model = agent.model ?? dispatchDefaults.model;
  	if (model) args.push("--model", model);
-@@ -434,12 +441,14 @@
+@@ -434,12 +443,14 @@
  		args.push(`Task: ${task}`);
  		emitUpdate();
  		let wasAborted = false;
@@ -57,7 +59,7 @@
  			let buffer = "";
  
  			const processLine = (line: string) => {
-@@ -481,23 +490,21 @@
+@@ -481,23 +492,21 @@
  				if (settled) return;
  				settled = true;
  				closed = true;
@@ -86,7 +88,7 @@
  					stdio: ["ignore", "pipe", "pipe"],
  				});
  			} catch (error) {
-@@ -519,9 +526,6 @@
+@@ -519,9 +528,6 @@
  			proc.stderr?.on("data", (data) => {
  				currentResult.stderr += data.toString();
  			});
@@ -96,15 +98,29 @@
  			proc.on("close", (code, terminationSignal) => {
  				if (buffer.trim()) processLine(buffer);
  				finish({ code, signal: terminationSignal });
-@@ -630,6 +634,7 @@
+@@ -607,6 +613,12 @@
+ });
+ 
+ export default function (pi: ExtensionAPI) {
++	// Subagents are authorised by the root session's user messages, not by their task.
++	let rootSession: string | undefined;
++	pi.events.on("permissions:root-session", (file) => {
++		rootSession = file as string | undefined;
++	});
++
+ 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
+ 	pi.on("tool_result", (event) => {
+ 		if (event.toolName !== "subagent") return;
+@@ -630,6 +642,8 @@
  			const dispatchDefaults: DispatchDefaults = {
  				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
  				thinkingLevel: ctx.thinkingLevel,
++				rootSession,
 +				sessionDir: ctx.sessionManager.getSessionFile()?.replace(/\.jsonl$/, "/subagents"),
  			};
  			const discovery = discoverAgents(ctx.cwd, agentScope);
  			const agents = discovery.agents;
-@@ -694,11 +699,12 @@
+@@ -694,11 +708,12 @@
  					const ok = await ctx.ui.confirm(
  						"Run project-local agents?",
  						`Sources:\n${sources}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
