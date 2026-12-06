@@ -1,9 +1,12 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, nixpkgs-unstable, ... }:
 
 let
   cfg = config.custom.services.openthread-border-router;
 in
 {
+  imports = [ "${nixpkgs-unstable}/nixos/modules/services/home-automation/openthread-border-router.nix" ];
+  disabledModules = [ "services/home-automation/openthread-border-router.nix" ];
+
   options.custom.services.openthread-border-router = {
     enable = lib.mkEnableOption "openthread-border-router";
 
