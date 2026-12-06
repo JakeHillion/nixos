@@ -99,7 +99,7 @@
           "caddy-with-dns" = final.callPackage ./pkgs/caddy-with-dns.nix { };
           "ogygia" = ogygia.packages.${final.stdenv.hostPlatform.system}.ogygia;
           "qnaplcd" = final.callPackage ./pkgs/qnaplcd.nix { inherit qnaplcd-menu; };
-          "opencode-plugin" = final.callPackage ./pkgs/opencode-plugin { };
+          "agent-policy" = final.callPackage ./pkgs/agent-policy { };
           "gitea-actions-vm-image" = final.callPackage ./pkgs/gitea-actions-vm-image {
             gitea-actions-runner = final.unstable.gitea-actions-runner;
           };
@@ -253,7 +253,7 @@
           in
           {
             checks = {
-              opencode-plugin = pkgs.opencode-plugin;
+              agent-policy = pkgs.agent-policy;
               installer-iso = installerIso;
             } // nixosMachines;
 
