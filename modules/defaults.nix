@@ -116,6 +116,32 @@
     };
     ogygia.nebula.groups = lib.mkIf config.services.journald.upload.enable [ "journal-client" ];
 
+    # Fedora's systemd-oomd defaults: kill under sustained memory pressure in
+    # system services and every user slice, and kill the user app using the
+    # most swap once memory and swap are nearly full.
+    systemd.oomd.enableSystemSlice = true;
+    systemd.user.units = {
+      "slice" = {
+        overrideStrategy = "asDropin";
+        text = ''
+          [Slice]
+          ManagedOOMMemoryPressure=kill
+          ManagedOOMMemoryPressureLimit=80%
+        '';
+      };
+      # Both drop-ins are named overrides.conf, so this one replaces the one for
+      # every slice and has to repeat its settings.
+      "app.slice" = {
+        overrideStrategy = "asDropin";
+        text = ''
+          [Slice]
+          ManagedOOMMemoryPressure=kill
+          ManagedOOMMemoryPressureLimit=80%
+          ManagedOOMSwap=kill
+        '';
+      };
+    };
+
     custom.compressed_ram.enable = true;
     custom.dns.enable = true;
     custom.home.defaults = true;
