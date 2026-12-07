@@ -21,7 +21,10 @@
       '';
     };
 
-    custom.tang.enable = true;
+    custom.tang = {
+      enable = true;
+      unlock.powerOffAfter = null;
+    };
 
     # Accept remote builds
     custom.services.nix-remote-builder = {

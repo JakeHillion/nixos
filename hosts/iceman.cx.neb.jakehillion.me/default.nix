@@ -19,7 +19,10 @@
       '';
     };
 
-    custom.tang.enable = true;
+    custom.tang = {
+      enable = true;
+      unlock.powerOffAfter = null;
+    };
     custom.impermanence = {
       cache.enable = true;
       userExtraFiles.jake = [ ".ssh/id_ecdsa" ];

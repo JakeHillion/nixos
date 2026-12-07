@@ -32,6 +32,7 @@
       networkingModule = "igb";
       secretFile = "/data/disk_encryption.jwe";
       devices = [ "disk0-crypt" "disk1-crypt" "disk2-crypt" ];
+      unlock.powerOffAfter = null;
     };
 
     ## Kernel
