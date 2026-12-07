@@ -8,6 +8,20 @@ let
     paths = [ ../../../skills/generic ../../../skills/claude ];
   };
 
+  # Claude Code makes its tool cgroup beside its own, so each session runs in a
+  # sub-cgroup of its own delegated scope for its tools to land in that scope.
+  claudeInScope = pkgs.writeShellScriptBin "claude" ''
+    exec ${config.systemd.package}/bin/systemd-run --user --scope --quiet --collect \
+      --description="Claude Code" -p Delegate=yes \
+      ${pkgs.writeShellScript "claude-session" ''
+        cgroup=/sys/fs/cgroup$(${pkgs.coreutils}/bin/cut -d: -f3 /proc/self/cgroup)
+        ${pkgs.coreutils}/bin/mkdir "$cgroup/main"
+        echo $$ > "$cgroup/main/cgroup.procs"
+        echo +memory > "$cgroup/cgroup.subtree_control"
+        exec ${lib.getExe pkgs.unstable.claude-code} "$@"
+      ''} "$@"
+  '';
+
   claudeSettings = {
     remoteControlAtStartup = false;
     permissions = {
@@ -25,6 +39,9 @@ let
       # Under memory pressure Claude Code kills idle background shells, which
       # frees almost nothing. Reclaiming memory is the OOM killer's job.
       CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP = "1";
+      # Puts tool commands in a cgroup of their own. The limit is only there
+      # because Claude Code needs one, so it is far above any machine.
+      CLAUDE_CODE_TOOL_MEMORY_LIMIT = "9999g";
     };
     enabledPlugins = {
       "rust-analyzer-lsp@claude-plugins-official" = true;
@@ -70,6 +87,8 @@ in
     };
 
     home-manager.users.${user} = { lib, ... }: {
+      home.packages = [ claudeInScope ];
+
       home.file.".claude/CLAUDE.md".source = ./global-instructions.md;
 
       # Claude Code saves ~/.claude.json by renaming a new file over the target

@@ -64,7 +64,6 @@ in
     home-manager.users.${user} = {
       home = {
         packages = with pkgs; [
-          unstable.claude-code
           unstable.codex
           tea
         ];
