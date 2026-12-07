@@ -81,6 +81,13 @@ in
             action = "WEIGH";
             weight.adjust = 20;
           }
+          {
+            # Sogou's crawler runs compare diffs across branch pairs, which
+            # robots.txt disallows, and the upstream rules let it through.
+            name = "sogou";
+            user_agent_regex = "(?i)sogou";
+            action = "CHALLENGE";
+          }
           { import = "(data)/meta/default-config.yaml"; }
         ];
         dnsbl = false;
