@@ -40,6 +40,13 @@ let
     chmod 1777 "$top/${cfg.cache.subvolume}"
     ${extra}
   '';
+
+  # Mounts can't be derived from users.users without infinite recursion.
+  homeOf = user: if user == "root" then "/root" else "/home/${user}";
+
+  userDirs = lib.lists.concatMap
+    (user: builtins.map (dir: { inherit user dir; }) (cfg.userExtraDirs.${user} or [ ]))
+    cfg.users;
 in
 {
   options.custom.impermanence = {
@@ -150,6 +157,17 @@ in
           (d: { name = prependSlash d; value = { fsType = lib.mkDefault "none"; }; })
           allDirs)
       )
+      (lib.attrsets.listToAttrs (builtins.map
+        (d: {
+          name = "${homeOf d.user}/${d.dir}";
+          value = {
+            device = "${cfg.base}/users/${d.user}/${d.dir}";
+            fsType = "none";
+            options = [ "bind" "x-gvfs-hide" ];
+            depends = [ cfg.base ];
+          };
+        })
+        userDirs))
     ];
 
     # The cache is a disk-backed /tmp. Whenever it is about to be mounted and
@@ -225,12 +243,7 @@ in
             name = x;
             value = {
               home = {
-                persistence."${cfg.base}/users/${x}" = {
-                  allowOther = false;
-
-                  files = cfg.userExtraFiles.${x} or [ ];
-                  directories = cfg.userExtraDirs.${x} or [ ];
-                };
+                persistence."${cfg.base}/users/${x}".files = cfg.userExtraFiles.${x} or [ ];
 
                 sessionVariables = lib.attrsets.optionalAttrs homeCfg.programs.zoxide.enable { _ZO_DATA_DIR = "${cfg.base}/users/${x}/.local/share/zoxide"; };
               };
@@ -263,7 +276,25 @@ in
               (path: cfg: cfg.directories or [ ])
               config.environment.persistence));
       in
-      lib.optionalAttrs (usesPrivateDir "lib")
+      {
+        # Create each persisted home directory and the parents of its mount
+        # point as the user, before systemd would create them as root.
+        createPersistentUserDirs = {
+          deps = [ "users" "groups" ];
+          text = lib.strings.concatMapStrings
+            (user:
+              let
+                group = config.users.users.${user}.group;
+                base = "${cfg.base}/users/${user}";
+                dirs = cfg.userExtraDirs.${user} or [ ];
+              in
+              lib.optionalString (dirs != [ ]) ''
+                ${lib.getExe' pkgs.coreutils "install"} -d -m 0700 -o ${user} -g ${group} ${lib.escapeShellArg base}
+                ${lib.getExe' pkgs.util-linux "setpriv"} --reuid=${user} --regid=${group} --init-groups ${lib.getExe' pkgs.coreutils "mkdir"} -p ${lib.escapeShellArgs (builtins.concatMap (dir: [ "${base}/${dir}" "${homeOf user}/${dir}" ]) dirs)}
+              '')
+            cfg.users;
+        };
+      } // lib.optionalAttrs (usesPrivateDir "lib")
         {
           fix-var-lib-private-permissions = {
             text = "${lib.getExe' pkgs.coreutils "chmod"} 0700 /var/lib/private";
