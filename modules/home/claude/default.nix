@@ -10,30 +10,15 @@ let
 
   # Claude Code makes its tool cgroup beside its own, so each session runs in a
   # sub-cgroup of its own delegated scope for its tools to land in that scope.
-  # Killing Claude Code's cgroup leaves its tools running, so a supervisor in a
-  # third sub-cgroup kills them once Claude Code exits, however it exits.
   claudeInScope = pkgs.writeShellScriptBin "claude" ''
     exec ${config.systemd.package}/bin/systemd-run --user --scope --quiet --collect \
       --description="Claude Code" -p Delegate=yes \
       ${pkgs.writeShellScript "claude-session" ''
         cgroup=/sys/fs/cgroup$(${pkgs.coreutils}/bin/cut -d: -f3 /proc/self/cgroup)
-        ${pkgs.coreutils}/bin/mkdir "$cgroup/main" "$cgroup/supervisor"
-        echo $$ > "$cgroup/supervisor/cgroup.procs"
+        ${pkgs.coreutils}/bin/mkdir "$cgroup/main"
+        echo $$ > "$cgroup/main/cgroup.procs"
         echo +memory > "$cgroup/cgroup.subtree_control"
-
-        # Outlive the signals that end Claude Code, to clean up after it. A
-        # handler rather than ignoring them, so Claude Code gets the defaults.
-        trap : INT HUP TERM QUIT
-        (
-          echo $BASHPID > "$cgroup/main/cgroup.procs"
-          exec ${lib.getExe pkgs.unstable.claude-code} "$@"
-        )
-        status=$?
-
-        for leftover in "$cgroup/main" "$cgroup/claude-code-bash"; do
-          if [ -e "$leftover/cgroup.kill" ]; then echo 1 > "$leftover/cgroup.kill"; fi
-        done
-        exit $status
+        exec ${lib.getExe pkgs.unstable.claude-code} "$@"
       ''} "$@"
   '';
 
