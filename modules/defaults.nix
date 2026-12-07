@@ -129,10 +129,14 @@
           ManagedOOMMemoryPressureLimit=80%
         '';
       };
+      # Both drop-ins are named overrides.conf, so this one replaces the one for
+      # every slice and has to repeat its settings.
       "app.slice" = {
         overrideStrategy = "asDropin";
         text = ''
           [Slice]
+          ManagedOOMMemoryPressure=kill
+          ManagedOOMMemoryPressureLimit=80%
           ManagedOOMSwap=kill
         '';
       };
