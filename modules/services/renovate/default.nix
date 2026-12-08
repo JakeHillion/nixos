@@ -29,8 +29,10 @@ let
       "${pkgs.unstable.jujutsu}/bin/jj" --config "user.name=${gitAuthorName}" --config "user.email=${gitAuthorEmail}" "$@"
     }
 
-    # Always run the real git command first
-    "$REAL_GIT" -c "credential.${giteaUrl}.helper=${credentialHelper}" "$@"
+    # Always run the real git command first. Sending the token up front, rather
+    # than after a 401, means git never retries a gzipped POST, which git
+    # 2.54 resends without its Content-Encoding header.
+    "$REAL_GIT" -c "credential.${giteaUrl}.helper=${credentialHelper}" -c "http.${giteaUrl}.proactiveAuth=basic" "$@"
 
     # Find the git subcommand (skip options that come before it)
     # e.g., "git -C /path commit -m msg" -> subcommand is "commit"
