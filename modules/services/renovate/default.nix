@@ -157,6 +157,7 @@ in
         cargo
         go
         nodejs
+        uv
 
         updateVendorHash
       ];
