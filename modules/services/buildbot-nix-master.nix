@@ -141,6 +141,10 @@ in
         tokenFile = config.age.secrets."buildbot-nix/gitea-token".path;
         topic = cfg.topic;
       };
+      branches.merge-queue = {
+        matchGlob = "merge-queue/*";
+        registerGCRoots = false;
+      };
     };
 
     # buildbot-nix unconditionally enables nginx on cfg.domain; we front it
