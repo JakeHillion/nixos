@@ -28,6 +28,7 @@
     ./mastodon
     ./matrix
     ./mautrix-discord
+    ./merge-bot
     ./meshcore
     ./mosquitto.nix
     ./nix-iris-push

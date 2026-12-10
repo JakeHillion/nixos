@@ -1,0 +1,719 @@
+import base64
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+URL = "http://127.0.0.1:3000"
+REPO = "/repos/admin/queue"
+PASSWORD = "vm-test-password"
+
+
+def auth(user):
+    return "Basic " + base64.b64encode(f"{user}:{PASSWORD}".encode()).decode()
+
+
+def request(
+    path, *, user="admin", token=None, method="GET", body=None, missing=False
+):
+    headers = {
+        "Authorization": auth(user) if token is None else f"token {token}"
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(body).encode()
+    req = Request(URL + path, data=body, headers=headers, method=method)
+    try:
+        response = urlopen(req, timeout=10)
+    except HTTPError as error:
+        if missing and error.code == 404:
+            return None
+        raise AssertionError(
+            (method, path, error.code, error.read())
+        ) from error
+    with response:
+        data = response.read()
+        return json.loads(data) if data else None
+
+
+def api(path, **kwargs):
+    return request("/api/v1" + path, **kwargs)
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def wait_for(predicate, description, seconds=30):
+    for _ in range(seconds * 4):
+        if result := predicate():
+            return result
+        time.sleep(0.25)
+    raise AssertionError(f"Timed out waiting for {description}")
+
+
+GIT_DIR = "/tmp/queue-test"
+GIT_URL = URL + "/admin/queue.git"
+
+
+def git(*args, user="alice", token=None, data=None):
+    authorization = auth(user)
+    if token is not None:
+        authorization = (
+            "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
+        )
+    env = dict(
+        os.environ,
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="http.extraHeader",
+        GIT_CONFIG_VALUE_0="Authorization: " + authorization,
+        GIT_TERMINAL_PROMPT="0",
+    )
+    return subprocess.check_output(
+        ["git", "-C", GIT_DIR, *args], env=env, input=data, text=True
+    ).strip()
+
+
+def refs(pattern):
+    return {
+        ref: sha
+        for sha, ref in (
+            line.split()
+            for line in git(
+                "ls-remote", "--refs", GIT_URL, pattern
+            ).splitlines()
+        )
+    }
+
+
+def branch(name):
+    ref = f"refs/heads/{name}"
+    return refs(ref).get(ref)
+
+
+def queued(number, previous=None):
+    def current():
+        sha = branch(f"merge-queue/{number}")
+        return sha if sha != previous else None
+
+    return wait_for(current, f"queue branch {number} (previously {previous})")
+
+
+def drained():
+    wait_for(
+        lambda: not refs("refs/heads/merge-queue/*"), "queue refs deleted"
+    )
+
+
+def observe(sha, *args):
+    git("fetch", "--quiet", GIT_URL, sha)
+    return git(*args)
+
+
+def raw_commit(parent, file, contents, message, change_id):
+    git("read-tree", parent)
+    blob = git("hash-object", "-w", "--stdin", data=contents)
+    git("update-index", "--add", "--cacheinfo", f"100644,{blob},{file}")
+    tree = git("write-tree")
+    header = f"tree {tree}\nparent {parent}\nauthor Alice <alice@example.test> 1700000000 +0000\ncommitter Alice <alice@example.test> 1700000000 +0000\nchange-id {change_id}"
+    return git(
+        "hash-object",
+        "-t",
+        "commit",
+        "-w",
+        "--stdin",
+        data=f"{header}\n\n{message}\n",
+    )
+
+
+def change_ids(sha):
+    raw = observe(sha, "cat-file", "commit", sha)
+    return [
+        line.split()[1]
+        for line in raw.split("\n\n", 1)[0].splitlines()
+        if line.startswith("change-id ")
+    ]
+
+
+sequence = 0
+
+
+def make_pr(changes, *, approve=True, user="alice"):
+    global sequence
+    sequence += 1
+    head = f"feature-{sequence}"
+    tip = branch("main")
+    git("fetch", "--quiet", GIT_URL, tip)
+    ids = []
+    for i, (file, content) in enumerate(changes, start=1):
+        change_id = "".join(
+            chr(ord("z") - int(c, 16)) for c in f"{sequence * 10 + i:032x}"
+        )
+        tip = raw_commit(tip, file, content, f"{head} commit {i}", change_id)
+        ids.append(change_id)
+    git("push", "--quiet", GIT_URL, f"{tip}:refs/heads/{head}", user=user)
+    pr = api(
+        f"{REPO}/pulls",
+        user=user,
+        method="POST",
+        body={
+            "base": "main",
+            "head": head,
+            "title": head,
+            "body": f"Body for {head}",
+        },
+    )
+    number = pr["number"]
+    wait_for(lambda: pull(number)["mergeable"], f"Gitea checking PR {number}")
+    if approve:
+        review = api(
+            f"{REPO}/pulls/{number}/reviews",
+            user="bob" if user == "alice" else "alice",
+            method="POST",
+            body={"event": "APPROVED", "body": "Reviewed"},
+        )
+        assert review["state"] == "APPROVED" and review["official"], review
+    return number, ids
+
+
+def pull(number):
+    return api(f"{REPO}/pulls/{number}")
+
+
+def command(number, verb, user="alice"):
+    api(
+        f"{REPO}/issues/{number}/comments",
+        user=user,
+        method="POST",
+        body={"body": f"@merge-bot {verb}"},
+    )
+
+
+def comment(number, text):
+    return wait_for(
+        lambda: next(
+            (
+                item["body"]
+                for item in api(f"{REPO}/issues/{number}/comments")
+                if item["user"]["login"] == "merge-bot"
+                and text in item["body"]
+            ),
+            None,
+        ),
+        f"bot comment on {number} containing {text!r}",
+    )
+
+
+def landed(number, sha):
+    comment(number, f"Landed in `{sha}`")
+    pr = pull(number)
+    assert (
+        pr["state"] == "closed"
+        and pr["merged"]
+        and pr["merge_commit_sha"] == sha
+    ), pr
+
+
+def refused(number, reason, strategy="rebase", user="alice"):
+    main = branch("main")
+    command(number, strategy, user)
+    comment(number, reason)
+    assert not pull(number)["merged"] and not branch(f"merge-queue/{number}")
+    assert branch("main") == main
+
+
+def content(sha, file):
+    return observe(sha, "show", f"{sha}:{file}")
+
+
+def absent(sha, file):
+    assert not observe(sha, "ls-tree", "--name-only", sha, "--", file), (
+        sha,
+        file,
+    )
+
+
+def status(sha, state):
+    api(
+        f"{REPO}/statuses/{sha}",
+        method="POST",
+        body={
+            "context": "ci/test",
+            "state": state,
+            "target_url": "https://ci.example.test/result",
+        },
+    )
+
+
+def setup():
+    run(
+        "runuser",
+        "-u",
+        "gitea",
+        "--",
+        "gitea",
+        "--work-path",
+        "/var/lib/gitea",
+        "--config",
+        "/var/lib/gitea/custom/conf/app.ini",
+        "admin",
+        "user",
+        "create",
+        "--username",
+        "admin",
+        "--email",
+        "admin@example.test",
+        "--password",
+        PASSWORD,
+        "--admin",
+        "--must-change-password=false",
+    )
+    for name in ("merge-bot", "alice", "bob", "reader"):
+        api(
+            "/admin/users",
+            method="POST",
+            body={
+                "username": name,
+                "email": f"{name}@example.test",
+                "password": PASSWORD,
+                "must_change_password": False,
+            },
+        )
+    scopes = [
+        "write:repository",
+        "write:issue",
+        "read:user",
+        "read:organization",
+    ]
+    token_info = api(
+        "/users/merge-bot/tokens",
+        method="POST",
+        user="merge-bot",
+        body={"name": "queue", "scopes": scopes},
+    )
+    token = token_info["sha1"]
+    assert set(token_info["scopes"]) == set(scopes)
+    assert api("/user", token=token)["login"] == "merge-bot"
+    api(
+        "/user/repos",
+        method="POST",
+        body={
+            "name": "queue",
+            "private": True,
+            "auto_init": True,
+            "default_branch": "main",
+        },
+    )
+    api(
+        REPO,
+        method="PATCH",
+        body={
+            "allow_manual_merge": True,
+            "autodetect_manual_merge": False,
+            "allow_rebase": True,
+            "allow_rebase_explicit": True,
+            "allow_squash_merge": True,
+            "has_actions": False,
+        },
+    )
+    for user, permission in (
+        ("merge-bot", "admin"),
+        ("alice", "write"),
+        ("bob", "write"),
+        ("reader", "read"),
+    ):
+        api(
+            f"{REPO}/collaborators/{user}",
+            method="PUT",
+            body={"permission": permission},
+        )
+    api(
+        f"{REPO}/contents/.gitea/merge-bot.toml",
+        method="POST",
+        body={
+            "branch": "main",
+            "message": "Configure merge queue",
+            "content": base64.b64encode(
+                b'strategies = ["rebase", "squash", "rebase-merge"]\n'
+            ).decode(),
+        },
+    )
+    protection = api(
+        f"{REPO}/branch_protections",
+        method="POST",
+        body={
+            "rule_name": "main",
+            "enable_push": True,
+            "enable_push_whitelist": True,
+            "push_whitelist_usernames": ["merge-bot"],
+            "enable_status_check": True,
+            "status_check_contexts": ["ci/test"],
+            "required_approvals": 1,
+        },
+    )
+    assert protection["rule_name"] == "main", protection
+    assert protection["push_whitelist_usernames"] == ["merge-bot"]
+    assert protection["required_approvals"] == 1
+    assert protection["status_check_contexts"] == ["ci/test"]
+    assert api(f"{REPO}/branch_protections", token=token)[0] == protection
+    assert (
+        api(f"{REPO}/collaborators/alice/permission", token=token)[
+            "permission"
+        ]
+        == "write"
+    )
+    assert (
+        api(f"{REPO}/collaborators/reader/permission", token=token)[
+            "permission"
+        ]
+        == "read"
+    )
+    assert any(
+        repo["full_name"] == "admin/queue" and repo["permissions"]["push"]
+        for repo in api("/user/repos", token=token)
+    )
+    assert (
+        api(f"{REPO}/contents/.gitea/merge-bot.toml?ref=main", token=token)[
+            "type"
+        ]
+        == "file"
+    )
+    sha = api(f"{REPO}/branches/main")["commit"]["id"]
+    status(sha, "success")
+    assert (
+        api(f"{REPO}/commits/{sha}/status", token=token)["state"] == "success"
+    )
+    swagger = request("/swagger.v1.json")
+    paths = swagger["paths"]
+    print(
+        "Merge GET:",
+        paths["/repos/{owner}/{repo}/pulls/{index}/merge"]["get"]["summary"],
+    )
+    print(
+        "Protection fields:",
+        sorted(swagger["definitions"]["BranchProtection"]["properties"]),
+    )
+    Path("/run/merge-bot-token").write_text(token, encoding="ascii")
+    Path("/run/merge-bot-token").chmod(0o600)
+    run("systemctl", "start", "merge-bot.service")
+    wait_for(
+        lambda: "authenticated with Gitea"
+        in run("journalctl", "-u", "merge-bot", "--no-pager"),
+        "bot authentication",
+    )
+    print("Gitea API and merge-bot service ready")
+    return token
+
+
+def queue_scenarios():
+    print("1: single PR, multi-commit rebase", flush=True)
+    first, ids = make_pr([("one", "first"), ("one", "second")])
+    command(first, "rebase")
+    comment(first, "Queued with strategy `rebase`")
+    tip = queued(first)
+    assert content(tip, "one") == "second"
+    status(tip, "success")
+    landed(first, tip)
+    assert branch("main") == tip
+    assert change_ids(tip) == ids[1:]
+    assert change_ids(git("rev-parse", f"{tip}^")) == ids[:1]
+    drained()
+
+    print(
+        "2: three branches tested in parallel, land in enqueue order",
+        flush=True,
+    )
+    a, _ = make_pr([("two-a", "a")])
+    b, b_ids = make_pr([("two-b", "b")])
+    c, c_ids = make_pr([("two-c", "c")], user="bob")
+    for number, strategy in (
+        (a, "rebase"),
+        (b, "squash"),
+        (c, "rebase-merge"),
+    ):
+        command(number, strategy)
+    sa, sb, sc = [queued(n) for n in (a, b, c)]
+    assert content(sc, "two-a") == "a"
+    assert content(sc, "two-b") == "b"
+    assert content(sc, "two-c") == "c"
+    status(sc, "success")
+    time.sleep(2)
+    assert branch("main") == tip
+    status(sa, "success")
+    landed(a, sa)
+    assert branch("main") == sa and not pull(c)["merged"]
+    assert branch(f"merge-queue/{c}") == sc
+    status(sb, "success")
+    landed(b, sb)
+    landed(c, sc)
+    assert branch("main") == sc
+    assert observe(
+        sc, "rev-list", "--first-parent", "--reverse", f"{tip}..{sc}"
+    ).splitlines() == [sa, sb, sc]
+    assert change_ids(sb) == b_ids
+    assert change_ids(sc) == []
+    assert change_ids(git("rev-parse", f"{sc}^2")) == c_ids
+    drained()
+
+    print(
+        "3: middle PR fails; rebuild third (multi-commit squash)", flush=True
+    )
+    a, _ = make_pr([("three-a", "a")])
+    b, _ = make_pr([("three-b", "b")])
+    c, c_ids = make_pr([("three-c", "c1"), ("three-c", "c2")])
+    for number, strategy in ((a, "rebase"), (b, "rebase"), (c, "squash")):
+        command(number, strategy)
+    sa, sb, sc = [queued(n) for n in (a, b, c)]
+    assert content(sc, "three-b") == "b"
+    status(sc, "success")
+    status(sb, "failure")
+    assert "https://ci.example.test/result" in comment(
+        b, "required check `ci/test` failure"
+    )
+    rebuilt = queued(c, sc)
+    assert branch(f"merge-queue/{a}") == sa and not branch(f"merge-queue/{b}")
+    assert content(rebuilt, "three-a") == "a"
+    assert content(rebuilt, "three-c") == "c2"
+    absent(rebuilt, "three-b")
+    status(sa, "success")
+    landed(a, sa)
+    assert branch("main") == sa and not pull(c)["merged"]
+    status(rebuilt, "success")
+    landed(c, rebuilt)
+    assert branch("main") == rebuilt
+    assert change_ids(rebuilt) == c_ids[:1]
+    assert not pull(b)["merged"]
+    drained()
+
+    print("4: conflicting PR ejected", flush=True)
+    a, _ = make_pr([("four", "a")])
+    b, _ = make_pr([("four", "b")])
+    command(a, "rebase")
+    command(b, "rebase")
+    sa = queued(a)
+    comment(b, "merge conflict")
+    assert not branch(f"merge-queue/{b}") and not pull(b)["merged"]
+    status(sa, "success")
+    landed(a, sa)
+    assert branch("main") == sa and content(sa, "four") == "a"
+    drained()
+
+
+def refusal_cancel_scenarios():
+    print(
+        "8: disallowed strategy and (a)-(c) authorization refusals", flush=True
+    )
+    a, _ = make_pr([("refused", "a")])
+    refused(a, "strategy is disallowed", strategy="merge")
+    refused(a, "commenter lacks write access", user="reader")
+    api(
+        f"{REPO}/branch_protections/main",
+        method="PATCH",
+        body={
+            "enable_merge_whitelist": True,
+            "merge_whitelist_usernames": ["alice"],
+        },
+    )
+    refused(a, "commenter is not on the merge whitelist", user="bob")
+    api(
+        f"{REPO}/branch_protections/main",
+        method="PATCH",
+        body={"enable_merge_whitelist": False},
+    )
+    b, _ = make_pr([("no-approval", "b")], approve=False)
+    refused(b, "not enough approvals")
+    api(
+        f"{REPO}/branch_protections/main",
+        method="PATCH",
+        body={
+            "block_on_rejected_reviews": True,
+            "block_on_official_review_requests": True,
+        },
+    )
+    api(
+        f"{REPO}/pulls/{a}/requested_reviewers",
+        method="POST",
+        user="alice",
+        body={"reviewers": ["admin"]},
+    )
+    refused(a, "review request")
+    api(
+        f"{REPO}/branch_protections/main",
+        method="PATCH",
+        body={"block_on_official_review_requests": False},
+    )
+    rejected = api(
+        f"{REPO}/pulls/{b}/reviews",
+        method="POST",
+        user="bob",
+        body={"event": "REQUEST_CHANGES", "body": "Do not merge"},
+    )
+    assert (
+        rejected["state"] == "REQUEST_CHANGES" and rejected["official"]
+    ), rejected
+    refused(b, "rejected review")
+    api(
+        f"{REPO}/branch_protections/main",
+        method="PATCH",
+        body={
+            "block_on_rejected_reviews": False,
+            "block_on_official_review_requests": False,
+        },
+    )
+    drained()
+
+    print("9: cancellation deletes branch and rebuilds suffix", flush=True)
+    a, _ = make_pr([("nine-a", "a")])
+    b, _ = make_pr([("nine-b", "b")])
+    command(a, "rebase")
+    command(b, "squash")
+    queued(a)
+    sb = queued(b)
+    command(a, "cancel")
+    comment(a, "Cancelled: removed from the merge queue")
+    rebuilt = queued(b, sb)
+    assert not branch(f"merge-queue/{a}") and not pull(a)["merged"]
+    absent(rebuilt, "nine-a")
+    status(rebuilt, "success")
+    landed(b, rebuilt)
+    assert branch("main") == rebuilt and content(rebuilt, "nine-b") == "b"
+    drained()
+
+
+def change_scenarios(token):
+    print(
+        "5/(d): new push drops queued PR and rebuilds its successor",
+        flush=True,
+    )
+    main = branch("main")
+    a, _ = make_pr([("five-a", "a")])
+    b, _ = make_pr([("five-b", "b")])
+    command(a, "rebase")
+    command(b, "squash")
+    queued(a)
+    sb = queued(b)
+    head = pull(a)["head"]
+    new_head = raw_commit(
+        head["sha"], "five-a", "changed", "replace queued head", "z" * 32
+    )
+    git("push", "--quiet", GIT_URL, f"{new_head}:refs/heads/{head['ref']}")
+    comment(a, "PR head changed")
+    rebuilt = queued(b, sb)
+    assert pull(a)["head"]["sha"] == new_head
+    assert not pull(a)["merged"] and not branch(f"merge-queue/{a}")
+    assert branch("main") == main
+    absent(rebuilt, "five-a")
+    status(rebuilt, "success")
+    landed(b, rebuilt)
+    assert branch("main") == rebuilt and content(rebuilt, "five-b") == "b"
+    drained()
+
+    print("6: movement of main outside the bot rebuilds the queue", flush=True)
+    a, _ = make_pr([("six", "a")])
+    command(a, "rebase")
+    old = queued(a)
+    main = branch("main")
+    updated = raw_commit(
+        main, "outside", "external", "external push on main", "y" * 32
+    )
+    git(
+        "push",
+        "--quiet",
+        GIT_URL,
+        f"{updated}:refs/heads/main",
+        user="merge-bot",
+        token=token,
+    )
+    rebuilt = queued(a, old)
+    assert branch("main") == updated
+    assert observe(rebuilt, "rev-parse", f"{rebuilt}^") == updated
+    assert content(rebuilt, "outside") == "external"
+    status(rebuilt, "success")
+    landed(a, rebuilt)
+    assert branch("main") == rebuilt and content(rebuilt, "six") == "a"
+    drained()
+
+    print("7: restart with and without the queue state file", flush=True)
+    a, _ = make_pr([("seven-a", "a")])
+    command(a, "rebase")
+    sa = queued(a)
+    run("systemctl", "restart", "merge-bot.service")
+    assert branch(f"merge-queue/{a}") == sa
+    status(sa, "success")
+    landed(a, sa)
+    assert content(sa, "seven-a") == "a"
+    drained()
+
+    a, _ = make_pr([("seven-b", "a")])
+    b, _ = make_pr([("seven-c", "b")])
+    command(a, "rebase")
+    command(b, "squash")
+    sa, sb = [queued(n) for n in (a, b)]
+    run("systemctl", "stop", "merge-bot.service")
+    state = Path("/var/lib/merge-bot/admin/queue/queue.json")
+    state.unlink()
+    time.sleep(1.1)
+    run("systemctl", "start", "merge-bot.service")
+    rebuilt_a, rebuilt_b = queued(a, sa), queued(b, sb)
+    assert state.exists()
+    assert observe(rebuilt_b, "rev-parse", f"{rebuilt_b}^") == rebuilt_a
+    status(rebuilt_a, "success")
+    status(rebuilt_b, "success")
+    landed(a, rebuilt_a)
+    landed(b, rebuilt_b)
+    assert branch("main") == rebuilt_b
+    assert content(rebuilt_b, "seven-b") == "a"
+    assert content(rebuilt_b, "seven-c") == "b"
+    for number in (a, b):
+        comments = api(f"{REPO}/issues/{number}/comments")
+        assert (
+            sum("Queued with strategy" in item["body"] for item in comments)
+            == 1
+        )
+    drained()
+
+    print("(d): reauthorize immediately before landing", flush=True)
+    a, _ = make_pr([("dismissed", "a")])
+    main = branch("main")
+    command(a, "rebase")
+    sa = queued(a)
+    review = api(f"{REPO}/pulls/{a}/reviews")[0]
+    dismissed = api(
+        f"{REPO}/pulls/{a}/reviews/{review['id']}/dismissals",
+        method="POST",
+        body={"message": "Approval withdrawn"},
+    )
+    assert dismissed["dismissed"], dismissed
+    status(sa, "success")
+    comment(a, "landing re-check failed: not enough approvals")
+    assert branch("main") == main and not pull(a)["merged"]
+    drained()
+
+    a, _ = make_pr([("lost-write", "a")])
+    command(a, "rebase")
+    sa = queued(a)
+    api(
+        f"{REPO}/collaborators/alice",
+        method="PUT",
+        body={"permission": "read"},
+    )
+    status(sa, "success")
+    comment(a, "landing re-check failed: commenter lacks write access")
+    assert branch("main") == main and not pull(a)["merged"]
+    drained()
+    api(
+        f"{REPO}/collaborators/alice",
+        method="PUT",
+        body={"permission": "write"},
+    )
+
+
+token = setup()
+Path(GIT_DIR).mkdir()
+git("init", "--quiet")
+queue_scenarios()
+change_scenarios(token)
+refusal_cancel_scenarios()
