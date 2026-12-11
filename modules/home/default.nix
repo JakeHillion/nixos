@@ -6,6 +6,7 @@ let
 in
 {
   imports = [
+    ./agent-sessions.nix
     ./claude
     ./git.nix
     ./neovim.nix

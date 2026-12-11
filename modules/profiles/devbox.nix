@@ -24,6 +24,7 @@ in
       ".config/tea"
     ];
 
+    custom.home.agent_sessions.enable = true;
     custom.home.claude.enable = true;
 
     custom.home.nix-trusted-settings = {
