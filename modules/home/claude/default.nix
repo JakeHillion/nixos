@@ -39,6 +39,10 @@ let
 
   claudeSettings = {
     remoteControlAtStartup = false;
+    # The automatic TTL drops to 5 minutes in usage overage, and idle
+    # compaction only arms with a 1-hour cache.
+    promptCacheTtl = "1h";
+    idleCompaction = true;
     permissions = {
       defaultMode = "auto";
       allow = [ "Bash(nix build *)" ];
