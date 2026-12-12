@@ -463,8 +463,8 @@
   checkForUpdate();
   setInterval(checkForUpdate, 60000);
 
-  // The unicorn's fanfare, synthesised: a rising whoosh, a shower of sparkles, then a brassy chord.
-  // Browsers only allow sound after someone has interacted with the page, so a badge asks for a press.
+  // Three klaxons announce an all in. Browsers only allow sound after someone has
+  // interacted with the page, so a badge asks for a press.
   const audio = new (window.AudioContext || window.webkitAudioContext)();
   const soundBadge = document.getElementById("sound");
   function unlockSound() {
@@ -473,81 +473,48 @@
   ["click", "keydown", "touchstart"].forEach(ev => addEventListener(ev, unlockSound));
   unlockSound();
 
-  function fanfare() {
+  function klaxons() {
     if (audio.state !== "running") return;
     const t = audio.currentTime;
     const out = audio.createGain();
-    out.gain.value = 0.5;
+    out.gain.value = 0.35;
     out.connect(audio.destination);
-
-    const noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
-    const samples = noise.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-    const whoosh = audio.createBufferSource();
-    whoosh.buffer = noise;
-    const sweep = audio.createBiquadFilter();
-    sweep.type = "bandpass";
-    sweep.Q.value = 4;
-    sweep.frequency.setValueAtTime(250, t);
-    sweep.frequency.exponentialRampToValueAtTime(5000, t + 0.8);
-    const whooshGain = audio.createGain();
-    whooshGain.gain.setValueAtTime(0.001, t);
-    whooshGain.gain.exponentialRampToValueAtTime(0.9, t + 0.6);
-    whooshGain.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
-    whoosh.connect(sweep).connect(whooshGain).connect(out);
-    whoosh.start(t);
-    whoosh.stop(t + 1);
-
-    function note(freq, start, length, type, level) {
-      const osc = audio.createOscillator();
-      const env = audio.createGain();
-      osc.type = type;
-      osc.frequency.value = freq;
-      env.gain.setValueAtTime(0.001, start);
-      env.gain.exponentialRampToValueAtTime(level, start + 0.02);
-      env.gain.exponentialRampToValueAtTime(0.001, start + length);
-      osc.connect(env).connect(out);
-      osc.start(start);
-      osc.stop(start + length + 0.05);
-      return osc;
+    // Clipping the horn gives it the rasp of a real klaxon.
+    const rasp = audio.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) curve[i] = Math.tanh((i / 128 - 1) * 4);
+    rasp.curve = curve;
+    const nasal = audio.createBiquadFilter();
+    nasal.type = "bandpass";
+    nasal.frequency.value = 900;
+    nasal.Q.value = 1.2;
+    rasp.connect(nasal).connect(out);
+    // Three ah-oo-gahs: a low start, a swoop up, and a sag at the end.
+    for (let n = 0; n < 3; n++) {
+      const start = t + n * 0.8;
+      [1, 1.007].forEach(detune => {
+        const osc = audio.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(140 * detune, start);
+        osc.frequency.exponentialRampToValueAtTime(420 * detune, start + 0.28);
+        osc.frequency.setValueAtTime(420 * detune, start + 0.45);
+        osc.frequency.exponentialRampToValueAtTime(330 * detune, start + 0.62);
+        const env = audio.createGain();
+        env.gain.setValueAtTime(0.001, start);
+        env.gain.exponentialRampToValueAtTime(0.5, start + 0.04);
+        env.gain.setValueAtTime(0.5, start + 0.58);
+        env.gain.exponentialRampToValueAtTime(0.001, start + 0.66);
+        osc.connect(env).connect(rasp);
+        osc.start(start);
+        osc.stop(start + 0.7);
+      });
     }
-    // Sparkles: a C major arpeggio up through three octaves, twice.
-    const sparkle = [1047, 1319, 1568, 2093, 2637, 3136, 4186];
-    for (let r = 0; r < 2; r++) {
-      sparkle.forEach((f, i) => note(f, t + 0.35 + r * 0.45 + i * 0.06, 0.35, "triangle", 0.25));
-    }
-    // Ta-da: a big C major chord with a little vibrato, held while the unicorn spins.
-    const brass = audio.createBiquadFilter();
-    brass.type = "lowpass";
-    brass.frequency.value = 2200;
-    brass.connect(out);
-    const vibrato = audio.createOscillator();
-    const depth = audio.createGain();
-    vibrato.frequency.value = 6;
-    depth.gain.value = 4;
-    vibrato.connect(depth);
-    vibrato.start(t + 1.3);
-    vibrato.stop(t + 3.6);
-    [262, 330, 392, 523, 659].forEach(f => {
-      const osc = audio.createOscillator();
-      const env = audio.createGain();
-      osc.type = "sawtooth";
-      osc.frequency.value = f;
-      depth.connect(osc.frequency);
-      env.gain.setValueAtTime(0.001, t + 1.3);
-      env.gain.exponentialRampToValueAtTime(0.12, t + 1.36);
-      env.gain.setValueAtTime(0.12, t + 2.6);
-      env.gain.exponentialRampToValueAtTime(0.001, t + 3.5);
-      osc.connect(env).connect(brass);
-      osc.start(t + 1.3);
-      osc.stop(t + 3.6);
-    });
   }
 
   // Phones on /allin announce an all in; the unicorn takes over the screen for a while.
   let allinTimer;
   function allIn(name) {
-    fanfare();
+    klaxons();
     const overlay = document.getElementById("allin");
     document.getElementById("allin-name").textContent = name + " is all in!";
     overlay.classList.remove("on");
