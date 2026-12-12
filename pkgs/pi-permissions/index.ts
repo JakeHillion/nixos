@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -32,12 +33,13 @@ const MAX_DENIALS = 10;
 export const STOPPED =
 	"Automatic review has stopped this run after repeated denials. Stop here and report to the user what you were trying to do.";
 
-export type Layer = "builtin-readonly" | "cwd-edit" | "agent-policy" | "session-grant" | "approver" | "circuit-breaker";
+export type Layer = "builtin-readonly" | "cwd-edit" | "scratchpad-edit" | "agent-policy" | "session-grant" | "approver" | "circuit-breaker";
 
 export interface Deps {
 	agentPolicy(call: ProposedCall): Promise<string | undefined>;
 	review(req: ReviewRequest, baseline: Baseline | undefined, signal: AbortSignal | undefined): Promise<ReviewResult>;
 	baseline(cwd: string): Promise<Baseline | undefined>;
+	scratchRoot: string;
 	policySha256: string;
 }
 
@@ -86,12 +88,13 @@ function defaultDeps(): Deps {
 				signal,
 			}),
 		baseline: jjBaseline,
+		scratchRoot: path.join(os.tmpdir(), `pi-${process.getuid!()}`),
 		policySha256: createHash("sha256").update(policy).digest("hex"),
 	};
 }
 
-/** Whether a file tool's path resolves inside the working directory, following symlinks. */
-export function insideCwd(p: unknown, cwd: string): boolean {
+/** Whether a file tool's path, relative to cwd, resolves inside dir, following symlinks. */
+export function insideDir(p: unknown, cwd: string, dir: string): boolean {
 	if (typeof p !== "string") return false;
 	let existing = resolveToCwd(p, cwd);
 	const rest: string[] = [];
@@ -107,8 +110,21 @@ export function insideCwd(p: unknown, cwd: string): boolean {
 		return false;
 	}
 	const target = path.join(real, ...rest);
-	const rel = path.relative(realpathSync(cwd), target);
+	const rel = path.relative(realpathSync(dir), target);
 	return rel !== "" && rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel);
+}
+
+/** A private directory for one root session and its subagents, under a per-user root. */
+export function makeScratchpad(root: string, id: string): string {
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	// The root is in a shared temporary directory, where someone else could have made it first.
+	const s = lstatSync(root);
+	if (!s.isDirectory() || s.uid !== process.getuid!() || (s.mode & 0o077) !== 0) {
+		throw new Error(`${root} is not a private directory of this user`);
+	}
+	const dir = path.join(root, id);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	return dir;
 }
 
 const grantKey = (cwd: string, command: string) => JSON.stringify([cwd, command]);
@@ -129,6 +145,7 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 	let rootFromFlag = false;
 	let rootId = "";
 	let baseline: Baseline | undefined;
+	let scratchpad: string | undefined;
 
 	pi.registerFlag(ROOT_FLAG, {
 		description: "Session file of the root agent, whose user messages authorise this agent's tool calls",
@@ -168,6 +185,14 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 			}
 		}
 		pi.events.emit(ROOT_EVENT, rootFile ?? "");
+		scratchpad = rootId ? makeScratchpad(deps.scratchRoot, rootId) : undefined;
+	});
+
+	pi.on("before_agent_start", (event) => {
+		if (!scratchpad) return;
+		return {
+			systemPrompt: `${event.systemPrompt}\n\nScratchpad directory: ${scratchpad}\nUse it for temporary files, such as intermediate results, scripts and extracted archives, instead of /tmp or other system temporary directories. It belongs to this session and its subagents.`,
+		};
 	});
 
 	const userMessages = (ctx: ExtensionContext) =>
@@ -179,8 +204,9 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 		}
 		const input = call.input as any;
 		if (READ_ONLY.has(call.tool)) return { layer: "builtin-readonly", outcome: "allow" };
-		if ((call.tool === "edit" || call.tool === "write") && insideCwd(input?.path, call.cwd)) {
-			return { layer: "cwd-edit", outcome: "allow" };
+		if (call.tool === "edit" || call.tool === "write") {
+			if (insideDir(input?.path, call.cwd, call.cwd)) return { layer: "cwd-edit", outcome: "allow" };
+			if (scratchpad && insideDir(input?.path, call.cwd, scratchpad)) return { layer: "scratchpad-edit", outcome: "allow" };
 		}
 		if (call.tool === "bash") {
 			const reason = await deps.agentPolicy(call);
@@ -189,7 +215,7 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 		}
 
 		const result = await deps.review(
-			{ userMessages: userMessages(ctx), call, sessionGrants: [...new Set(grants.values())] },
+			{ userMessages: userMessages(ctx), call, sessionGrants: [...new Set(grants.values())], scratchpad },
 			baseline,
 			ctx.signal,
 		);

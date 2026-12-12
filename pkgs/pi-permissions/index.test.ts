@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Decision, ReviewRequest } from "./approver.ts";
-import { type Deps, MODEL, ROOT_EVENT, ROOT_FLAG, STOPPED, insideCwd, register } from "./index.ts";
+import { type Deps, MODEL, ROOT_EVENT, ROOT_FLAG, STOPPED, insideDir, makeScratchpad, register } from "./index.ts";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "pi-permissions-"));
 
@@ -19,6 +19,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 	const cwd = tmp();
 	const sessionFile = path.join(tmp(), "root.jsonl");
 	const logFile = sessionFile.replace(/\.jsonl$/, "/permissions.jsonl");
+	const scratchRoot = path.join(tmp(), "scratch");
 	const calls: string[] = [];
 	const reviews: { req: ReviewRequest; baseline: unknown }[] = [];
 	const verdicts = [...(opts.verdicts ?? [])];
@@ -41,6 +42,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 			calls.push(`baseline ${dir}`);
 			return { repo: dir, commit: "c0ffee" };
 		},
+		scratchRoot,
 		policySha256: "hash",
 	};
 	const pi = {
@@ -74,7 +76,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 			.trim()
 			.split("\n")
 			.map((l) => JSON.parse(l));
-	return { cwd, sessionFile, logFile, tools, calls, reviews, appended, emitted, branch, start, tool, log, handlers, ctx };
+	return { cwd, sessionFile, logFile, scratchRoot, tools, calls, reviews, appended, emitted, branch, start, tool, log, handlers, ctx };
 }
 
 test("read-only built-ins and edits inside the cwd skip review", async () => {
@@ -105,26 +107,26 @@ test("edits outside the cwd and other tools go to the approver", async () => {
 	assert.deepEqual(h.calls.slice(1), ["review write", "review web_search"]);
 });
 
-test("insideCwd follows symlinks", () => {
+test("insideDir follows symlinks", () => {
 	const cwd = tmp();
 	const outside = tmp();
 	symlinkSync(outside, path.join(cwd, "link"));
 	symlinkSync(path.join(outside, "missing"), path.join(cwd, "dangling"));
 	mkdirSync(path.join(cwd, "sub"));
-	assert.equal(insideCwd("sub/x", cwd), true);
-	assert.equal(insideCwd("link/x", cwd), false);
-	assert.equal(insideCwd("dangling", cwd), false);
-	assert.equal(insideCwd(".", cwd), false);
-	assert.equal(insideCwd("..foo", cwd), true);
-	assert.equal(insideCwd(undefined, cwd), false);
+	assert.equal(insideDir("sub/x", cwd, cwd), true);
+	assert.equal(insideDir("link/x", cwd, cwd), false);
+	assert.equal(insideDir("dangling", cwd, cwd), false);
+	assert.equal(insideDir(".", cwd, cwd), false);
+	assert.equal(insideDir("..foo", cwd, cwd), true);
+	assert.equal(insideDir(undefined, cwd, cwd), false);
 });
 
-test("insideCwd resolves paths as Pi's file tools do", () => {
+test("insideDir resolves paths as Pi's file tools do", () => {
 	const cwd = tmp();
-	assert.equal(insideCwd(`file://${cwd}/x`, cwd), true);
-	assert.equal(insideCwd("file:///etc/x", cwd), false);
-	assert.equal(insideCwd("@x", cwd), true);
-	assert.equal(insideCwd("~/x", cwd), false);
+	assert.equal(insideDir(`file://${cwd}/x`, cwd, cwd), true);
+	assert.equal(insideDir("file:///etc/x", cwd, cwd), false);
+	assert.equal(insideDir("@x", cwd, cwd), true);
+	assert.equal(insideDir("~/x", cwd, cwd), false);
 });
 
 test("bash runs agent-policy, then session grants, then the approver", async () => {
@@ -303,4 +305,61 @@ test("a subagent whose root has no session file has no user authority", async ()
 	await h.tool("bash", { command: "git push" });
 	assert.deepEqual(h.reviews[0].req.userMessages, []);
 	assert.equal(h.reviews[0].baseline, undefined);
+});
+
+test("edits inside the scratchpad skip review", async () => {
+	const h = harness();
+	await h.start();
+	const scratchpad = path.join(h.scratchRoot, "own-session");
+	assert.equal(statSync(scratchpad).mode & 0o777, 0o700);
+	assert.equal(await h.tool("write", { path: path.join(scratchpad, "new/dir/a.txt"), content: "" }), undefined);
+	assert.equal(await h.tool("edit", { path: path.join(scratchpad, "b.txt"), edits: [] }), undefined);
+	assert.equal(h.reviews.length, 0);
+	assert.deepEqual(
+		h.log().map((r) => [r.tool, r.layer]),
+		[
+			["write", "scratchpad-edit"],
+			["edit", "scratchpad-edit"],
+		],
+	);
+});
+
+test("the system prompt names the scratchpad and reviews carry it", async () => {
+	const h = harness();
+	await h.start();
+	const scratchpad = path.join(h.scratchRoot, "own-session");
+	const { systemPrompt } = h.handlers.before_agent_start({ systemPrompt: "base" }, h.ctx);
+	assert.ok(systemPrompt.startsWith("base\n\n"));
+	assert.ok(systemPrompt.includes(`Scratchpad directory: ${scratchpad}\n`));
+	await h.tool("bash", { command: "x" });
+	assert.equal(h.reviews[0].req.scratchpad, scratchpad);
+});
+
+test("a subagent shares its root session's scratchpad", async () => {
+	const rootFile = path.join(tmp(), "root.jsonl");
+	writeFileSync(rootFile, JSON.stringify({ type: "session", version: 3, id: "root-session", cwd: "/r" }) + "\n");
+	const h = harness({ flags: { [ROOT_FLAG]: rootFile } });
+	await h.start();
+	const scratchpad = path.join(h.scratchRoot, "root-session");
+	assert.ok(h.handlers.before_agent_start({ systemPrompt: "" }, h.ctx).systemPrompt.includes(scratchpad));
+	assert.equal(await h.tool("write", { path: path.join(scratchpad, "a.txt"), content: "" }), undefined);
+	assert.equal(h.reviews.length, 0);
+});
+
+test("a subagent whose root has no session file has no scratchpad", async () => {
+	const h = harness({ flags: { [ROOT_FLAG]: "" } });
+	await h.start();
+	assert.equal(h.handlers.before_agent_start({ systemPrompt: "base" }, h.ctx), undefined);
+	assert.equal(existsSync(h.scratchRoot), false);
+	await h.tool("write", { path: path.join(h.scratchRoot, "a.txt"), content: "" });
+	assert.deepEqual(h.calls, ["review write"]);
+	assert.equal(h.reviews[0].req.scratchpad, undefined);
+});
+
+test("makeScratchpad refuses a root others can reach", () => {
+	const root = path.join(tmp(), "scratch");
+	mkdirSync(root);
+	chmodSync(root, 0o755);
+	assert.throws(() => makeScratchpad(root, "s"), /not a private directory/);
+	assert.equal(existsSync(path.join(root, "s")), false);
 });
