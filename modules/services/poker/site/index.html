@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poker Night</title>
+<link rel="icon" href="unicorn.svg">
+<style>
+  :root {
+    --ink: #fdf8ef;
+    --muted: #d9cfe8;
+    --panel: rgba(18, 10, 34, 0.72);
+    --edge: rgba(255, 255, 255, 0.14);
+    --gold: #ffd36b;
+    --felt: #0f5a3c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    color: var(--ink);
+    background: #120a22;
+    font: 16px/1.45 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+
+  /* The album covers, tiled behind a dark wash so the panels stay readable. */
+  .sky {
+    position: fixed; inset: 0; z-index: -2; overflow: hidden; background: #120a22;
+    display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 25vw;
+  }
+  .sky img { width: 100%; height: 100%; object-fit: cover; filter: saturate(1.2); animation: breathe 20s ease-in-out infinite alternate; }
+  .sky img:nth-child(2n) { animation-delay: -10s; }
+  .sky::after { content: ""; position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(18,10,34,.55), rgba(18,10,34,.8)); }
+  .grain {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .25;
+    background-image: radial-gradient(rgba(255,255,255,.35) 1px, transparent 1px);
+    background-size: 3px 3px;
+  }
+  @keyframes breathe { to { transform: scale(1.06); } }
+
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+
+  header { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  .unicorn { width: 132px; height: 132px; filter: drop-shadow(0 6px 18px rgba(255,80,200,.6)); animation: prance 3s ease-in-out infinite; }
+  @keyframes prance { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(3deg); } }
+  h1 { margin: 0; display: grid; font-size: clamp(2.4rem, 7vw, 4.4rem); letter-spacing: .04em; line-height: 1.2; }
+  /* The two titles share one cell and cross-fade. */
+  h1 span {
+    grid-area: 1 / 1; padding-bottom: .08em; white-space: nowrap;
+    background: linear-gradient(90deg, #ff5f9e, #ffd36b, #6bffb8, #6bc7ff, #c56bff, #ff5f9e);
+    background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: rainbow 6s linear infinite, swap 12s ease-in-out infinite;
+  }
+  h1 span + span { animation-delay: 0s, -6s; }
+  @keyframes swap { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } }
+  @keyframes rainbow { to { background-position: 200% center; } }
+  .tag { color: var(--muted); margin: 6px 0 0; }
+  .quote { flex: 1; margin: 0 0 0 auto; padding: 0 16px; text-align: center; font-style: italic; }
+  .quote p { margin: 0; font-size: 1.4rem; color: var(--gold); text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+  .quote cite { display: block; margin-top: 4px; color: var(--muted); font-size: .9rem; font-style: normal; }
+
+  .grid { display: grid; grid-template-columns: 1fr; gap: 20px; margin-top: 24px; }
+  @media (min-width: 860px) { .grid { grid-template-columns: 1fr 1fr; } .wide { grid-column: 1 / -1; } }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 18px;
+    padding: 20px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 10px 40px rgba(0,0,0,.35);
+  }
+  h2 { margin: 0 0 14px; font-size: 1.15rem; text-transform: uppercase; letter-spacing: .12em; color: var(--gold); }
+
+  /* Blinds */
+  .blinds { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .bl { display: flex; gap: 18px; }
+  .blind { text-align: center; }
+  .blind .v { font-size: clamp(3rem, 10vw, 4.5rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .blind .k { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .1em; }
+  .slash { font-size: clamp(3rem, 10vw, 4.5rem); opacity: .4; line-height: 1; }
+  .p-blinds { position: relative; }
+  .lv { position: absolute; top: 14px; right: 20px; display: flex; align-items: center; gap: 12px; }
+  .level { color: var(--muted); }
+  .ctl { display: flex; gap: 8px; }
+  button {
+    font: inherit; color: var(--ink); background: rgba(255,255,255,.1); border: 1px solid var(--edge);
+    border-radius: 10px; padding: 8px 14px; cursor: pointer;
+  }
+  button:hover { background: rgba(255,255,255,.2); }
+
+  /* Chips */
+  .chips { display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-around; }
+  .chip-wrap { text-align: center; }
+  .chip {
+    --c: #fff; --t: #222;
+    width: 84px; height: 84px; border-radius: 50%; position: relative; margin: 0 auto 8px;
+    background:
+      repeating-conic-gradient(from 11.25deg, var(--c) 0 22.5deg, #f6f1e6 22.5deg 45deg);
+    box-shadow: 0 6px 0 rgba(0,0,0,.35), 0 8px 18px rgba(0,0,0,.5), inset 0 0 0 3px rgba(0,0,0,.15);
+    transition: transform .25s;
+  }
+  .chip::after {
+    content: attr(data-v); position: absolute; inset: 14px; border-radius: 50%;
+    background: var(--c); color: var(--t); display: grid; place-items: center;
+    font-weight: 900; font-size: 1.35rem; border: 3px dashed rgba(255,255,255,.55);
+  }
+  .chip.white { --c: #f4f1ea; --t: #1b1b1b; background: repeating-conic-gradient(from 11.25deg, #f4f1ea 0 22.5deg, #2c5fd6 22.5deg 45deg); }
+  .chip.white::after { border-color: rgba(0,0,0,.25); }
+  .chip.red { --c: #d62839; }
+  .chip.green { --c: #1f9d55; }
+  .chip.blue { --c: #2563eb; }
+  .chip.black { --c: #161616; --t: #ffd36b; }
+  .chip-wrap:hover .chip { transform: translateY(-6px) rotate(25deg); }
+  .chip-name { color: var(--muted); font-size: .9rem; }
+  .chip-name i { display: block; font-size: .75em; opacity: .8; }
+  /* Imagine Dragons songs around the legend chips, in the chip's own colours. */
+  .chips .chip::after {
+    content: ""; inset: 11%; background: var(--art) center / cover; border: 6px solid var(--c);
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,.5);
+  }
+  .chips .chip .val {
+    position: absolute; z-index: 1; left: 50%; top: 50%; width: 38%; height: 38%; transform: translate(-50%, -50%);
+    border-radius: 50%; background: var(--c); color: var(--t); display: grid; place-items: center;
+    font-weight: 900; font-size: .85rem; border: 2px dashed rgba(255,255,255,.6); box-shadow: 0 2px 6px rgba(0,0,0,.5);
+  }
+  .chips .chip.white .val { border-color: rgba(0,0,0,.25); }
+  /* The covers turn like records: 33⅓ RPM is one turn every 1.8 seconds. */
+  .chips .chip::after { animation: record 1.8s linear infinite; }
+  .chip-wrap:nth-child(2) .chip::after { animation-delay: -.35s; }
+  .chip-wrap:nth-child(3) .chip::after { animation-delay: -.7s; }
+  .chip-wrap:nth-child(4) .chip::after { animation-delay: -1.1s; }
+  .chip-wrap:nth-child(5) .chip::after { animation-delay: -1.45s; }
+  @keyframes record { to { transform: rotate(360deg); } }
+  .chips .chip.black .val { font-size: .7rem; }
+
+  /* Hands */
+  .hands { width: 100%; border-collapse: collapse; }
+  .hands th, .hands td { padding: 9px 8px; text-align: left; vertical-align: middle; }
+  .hands th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; border-bottom: 1px solid var(--edge); }
+  .hands tr + tr td { border-top: 1px solid rgba(255,255,255,.06); }
+  .hands td.n { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .hands th.n { text-align: right; }
+  .rank { color: var(--muted); width: 1.5em; }
+  .hand-name { font-weight: 700; }
+  .cards { display: flex; gap: 3px; margin-top: 4px; }
+  /* Cards from The Eras Deck (deck.html): each suit is a Taylor Swift album. */
+  .card {
+    --a: #fff; --b: #ddd; --fg: #111;
+    width: 30px; height: 42px; border-radius: 4px; padding: 2px; color: var(--fg);
+    background: linear-gradient(160deg, var(--a), var(--b));
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    font-size: .6rem; font-weight: 800; line-height: 1;
+    box-shadow: 0 1px 3px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.35);
+  }
+  .card b { align-self: flex-start; white-space: nowrap; }
+  .card img { width: 70%; aspect-ratio: 1; }
+  .card.r b { color: #d62839; }
+  .card.rep      { --a: #15161b; --b: #3b3b44; --fg: #f4f2ed; }
+  .card.lover    { --a: #ffe0ee; --b: #e6c9f8; --fg: #48233d; }
+  .card.folklore { --a: #dde1d9; --b: #9da9a0; --fg: #202a25; }
+  .card.nineteen { --a: #e4f6ff; --b: #89c4e6; --fg: #15344b; }
+  .card.lover.r b, .card.nineteen.r b { color: #79152c; }
+  .bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); min-width: 80px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #ff5f9e, #ffd36b, #6bffb8, #6bc7ff, #c56bff); }
+  .foot { color: var(--muted); font-size: .85rem; margin-top: 12px; }
+
+  /* Every so often the hand odds give way to the other odds. */
+  .wide { position: relative; }
+  .wide > * { transition: opacity 1.2s ease; }
+  .wide .psa {
+    position: absolute; inset: 0; padding: 20px; border-radius: inherit; opacity: 0; pointer-events: none;
+    background: rgba(12, 6, 22, .92); display: flex; flex-direction: column; gap: 12px; overflow: hidden;
+  }
+  .wide.show-psa > :not(.psa) { opacity: 0; }
+  .wide.show-psa .psa { opacity: 1; }
+  .psa::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px;
+    background: repeating-linear-gradient(135deg, #ffd400 0 18px, #111 18px 36px);
+  }
+  .psa-head { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
+  .psa-badge {
+    background: #ffd400; color: #111; font-weight: 900; text-transform: uppercase; letter-spacing: .08em;
+    padding: 4px 10px; border-radius: 4px; font-size: .8rem; white-space: nowrap;
+  }
+  .psa h3 { margin: 0; font-size: 1.2rem; color: #ffd400; }
+  .psa ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; flex: 1; justify-content: space-evenly; }
+  .psa li { color: var(--muted); padding-left: 14px; border-left: 3px solid #ffd400; }
+  .psa li b { color: var(--ink); }
+  .psa-foot { margin: 0; color: #ffd400; font-style: italic; text-align: right; }
+  .psa-big { display: flex; align-items: baseline; gap: 14px; }
+  .psa-big b {
+    font-size: 3rem; line-height: 1; color: #ffd400; white-space: nowrap;
+    text-shadow: 0 0 18px rgba(255, 212, 0, .45); animation: throb 1.6s ease-in-out infinite;
+  }
+  .psa-big span { color: var(--ink); }
+  @keyframes throb { 50% { transform: scale(1.05); } }
+  .ticker { overflow: hidden; white-space: nowrap; border-top: 1px solid rgba(255,212,0,.4); padding-top: 8px; color: #ffd400; }
+  .ticker span { display: inline-block; padding-left: 100%; animation: tick 40s linear -8s infinite; }
+  @keyframes tick { to { transform: translateX(-100%); } }
+  @media (max-width: 640px) {
+    .hide-sm { display: none; }
+    .hands th, .hands td { padding: 8px 4px; }
+  }
+
+  footer { text-align: center; color: var(--muted); margin-top: 28px; font-size: .85rem; }
+
+  #fs { position: fixed; right: 16px; top: 16px; z-index: 2; }
+  .sound {
+    position: fixed; right: 16px; top: 70px; z-index: 2; padding: 6px 12px; border-radius: 10px;
+    background: rgba(255, 212, 0, .9); color: #111; font-weight: 700; font-size: .9rem;
+  }
+  .sound[hidden] { display: none; }
+  :fullscreen #fs { display: none; }
+  #keepawake { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; pointer-events: none; }
+
+  /* Someone went all in: the unicorn takes over the whole screen. */
+  .allin {
+    position: fixed; inset: 0; z-index: 2147483647; display: none; place-items: center; overflow: hidden;
+    background: #120a22;
+  }
+  .allin.on { display: grid; animation: allin-in .4s ease-out; }
+  .allin::before {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 300vmax; height: 300vmax; translate: -50% -50%;
+    background: repeating-conic-gradient(#ff2d6f 0 15deg, #ffb627 15deg 30deg, #6bffb8 30deg 45deg, #3a86ff 45deg 60deg, #c56bff 60deg 75deg);
+    opacity: .55; animation: sunburst 6s linear infinite;
+  }
+  .allin img {
+    position: relative; width: 85vmin; height: 85vmin;
+    filter: drop-shadow(0 0 4vmin rgba(255,255,255,.9));
+    animation: unicorn-spin 1.2s linear infinite, unicorn-pulse .6s ease-in-out infinite alternate;
+  }
+  .allin h2 {
+    position: absolute; left: 0; right: 0; bottom: 6vh; margin: 0; text-align: center;
+    font-size: 11vh; line-height: 1; font-weight: 900; letter-spacing: .02em; color: #fff;
+    text-shadow: 0 0 2vh #ff2d6f, 0 0 5vh #c56bff, 0 .6vh 0 #120a22; text-transform: uppercase;
+    animation: unicorn-pulse .6s ease-in-out infinite alternate;
+  }
+  @keyframes allin-in { from { opacity: 0; transform: scale(1.3); } }
+  @keyframes sunburst { to { rotate: 360deg; } }
+  @keyframes unicorn-spin { to { rotate: 360deg; } }
+  @keyframes unicorn-pulse { to { scale: 1.08; } }
+  body.idle, body.idle * { cursor: none !important; }
+
+  /* A parade of dancers along the bottom of the screen. */
+  .parade { position: fixed; left: 0; right: 0; bottom: 0; height: 16vh; pointer-events: none; z-index: 2147483647; overflow: hidden; }
+  .parade img {
+    position: absolute; bottom: 0; left: 0; height: 100%;
+    animation: strut 32s linear infinite, boogie .6s ease-in-out infinite alternate;
+    filter: drop-shadow(0 0 .5vh rgba(255,255,255,.55)) drop-shadow(0 .6vh 1vh rgba(0,0,0,.6));
+  }
+  .parade img:nth-child(2) { animation-delay: -8s, -.15s; }
+  .parade img:nth-child(3) { animation-delay: -16s, -.3s; }
+  .parade img:nth-child(4) { animation-delay: -24s, -.45s; }
+  @keyframes strut { from { translate: -20vw 0; } to { translate: 110vw 0; } }
+  @keyframes boogie { from { transform: translateY(0) rotate(-6deg); } to { transform: translateY(-2.5vh) rotate(6deg); } }
+
+  .stack { display: flex; justify-content: center; flex-wrap: wrap; margin-top: 10px; max-width: 220px; }
+  .count { color: var(--muted); font-size: .85rem; margin-top: 6px; line-height: 1.3; }
+  .count b { color: var(--ink); }
+  .chip.mini { display: inline-block; width: 40px; height: 40px; margin: 0 -6px 0 0; box-shadow: 0 3px 0 rgba(0,0,0,.35), 0 4px 8px rgba(0,0,0,.5); }
+  .chip.mini::after { inset: 7px; font-size: .62rem; border-width: 2px; }
+
+  /* Landscape screens such as a TV: everything on one screen, sized to the viewport. */
+  @media (min-aspect-ratio: 4/3) and (min-width: 900px) {
+    html, body { height: 100%; overflow: hidden; }
+    main { max-width: none; height: 100vh; padding: 2.5vh 3vw; display: flex; flex-direction: column; gap: 2.5vh; }
+    header { gap: 2vw; flex-wrap: nowrap; }
+    .unicorn { width: 15vh; height: 15vh; }
+    h1 { font-size: 9vh; }
+    .tag { font-size: 2.4vh; }
+    .quote { padding: 0 14vw 0 2vw; }
+    .quote p { font-size: 4.2vh; }
+    .quote cite { font-size: 2.4vh; margin-top: .6vh; }
+    .grid {
+      flex: 1; min-height: 0; margin: 0; gap: 2.5vh 2vw;
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr) auto;
+    }
+    .panel { min-height: 0; }
+    .blinds { flex-wrap: wrap; }
+    .chips { flex-wrap: nowrap; gap: 1vw; }
+    .p-blinds { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; justify-content: center; }
+    .p-chips { grid-column: 1; grid-row: 2; }
+    .wide { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+    .panel { padding: 2.5vh 1.8vw; border-radius: 2vh; }
+    h2 { font-size: 2.6vh; margin-bottom: 1.5vh; }
+    .blind .v, .slash { font-size: 16vh; }
+    .bl.long .v, .bl.long .slash { font-size: 11vh; }
+    .bl.long .stack { max-width: 48vh; }
+    .bl.long .chip.mini { width: 4.2vh; height: 4.2vh; margin-right: -.6vh; }
+    .bl.long .chip.mini::after { inset: .7vh; font-size: 1.2vh; }
+    .blind .k { font-size: 2.4vh; }
+    .bl { gap: 2vw; }
+    .level { font-size: 2.8vh; }
+    .lv { top: 2vh; right: 1.8vw; gap: 1vw; }
+    .sound { top: 9vh; font-size: 1.8vh; padding: .6vh 1vw; }
+    button { font-size: 2.8vh; padding: .8vh 1.4vw; border-radius: 1vh; }
+    .chip { width: 10vh; height: 10vh; margin-bottom: .8vh; }
+    .chip::after { inset: 1.6vh; font-size: 2.9vh; border-width: .3vh; }
+    .chip-name { font-size: 2.2vh; }
+
+    .chips .chip { width: 10.5vh; height: 10.5vh; }
+    .chips .chip::after { border-width: .7vh; }
+    .chips .chip .val { font-size: 2vh; border-width: .2vh; letter-spacing: -.05em; }
+    .chips .chip.black .val { font-size: 1.65vh; }
+    .stack { margin-top: 1.2vh; max-width: 24vh; }
+    .count { font-size: 2.2vh; margin-top: .8vh; }
+    .chip.mini { width: 5vh; height: 5vh; margin-right: -.8vh; }
+    .chip.mini::after { inset: 1vh; font-size: 1.6vh; border-width: .25vh; }
+    .hands { flex: 1; }
+    .hands th { font-size: 1.8vh; padding: .8vh .6vw; }
+    .hands td { font-size: 2.2vh; padding: .3vh .6vw; }
+    .hide-sm { display: table-cell; }
+    .hand-name { white-space: nowrap; }
+    .hands td:last-child { width: 14% !important; }
+    .bar { min-width: 0; }
+    .hn { display: flex; align-items: center; justify-content: space-between; gap: 1vw; }
+    .card { width: 3.6vh; height: 4.8vh; font-size: 1.2vh; border-radius: .5vh; padding: .3vh; }
+    .cards { gap: .4vh; margin-top: 0; }
+    .bar { height: 1.2vh; }
+    .foot { font-size: 1.7vh; margin: 1vh 0 0; }
+    .wide .psa { padding: 2.5vh 1.8vw; gap: 1.2vh; }
+    .psa::before { height: 1vh; }
+    .psa-head { gap: 1vw; margin-top: .8vh; }
+    .psa-badge { font-size: 1.8vh; padding: .5vh .8vw; }
+    .psa h3 { font-size: 3vh; }
+    .psa li { font-size: 2.4vh; padding-left: 1vw; border-left-width: .4vh; line-height: 1.3; }
+    .psa-foot { font-size: 2.2vh; }
+    .psa-big { gap: 1.2vw; }
+    .psa-big b { font-size: 7vh; }
+    .psa-big span { font-size: 2.5vh; line-height: 1.3; }
+    .ticker { font-size: 2.2vh; padding-top: 1vh; }
+    footer { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="sky" aria-hidden="true">
+  <img src="albums/night-visions.jpg" alt=""><img src="albums/the-fame.png" alt=""><img src="albums/evolve.jpg" alt=""><img src="albums/fame-monster.png" alt="">
+  <img src="albums/born-this-way.png" alt=""><img src="albums/origins.png" alt=""><img src="albums/chromatica.png" alt=""><img src="albums/smoke-mirrors.png" alt="">
+  <img src="albums/smoke-mirrors.png" alt=""><img src="albums/fame-monster.png" alt=""><img src="albums/night-visions.jpg" alt=""><img src="albums/the-fame.png" alt="">
+</div>
+<div class="grain" aria-hidden="true"></div>
+
+<button id="fs" aria-label="Full screen">Full screen</button>
+<div id="sound" class="sound">Sound off: click or press a button</div>
+<video id="keepawake" src="keepawake.mp4" muted autoplay loop playsinline aria-hidden="true"></video>
+
+<main>
+  <header>
+    <img class="unicorn" src="unicorn.svg" alt="A unicorn with a stack of chips">
+    <div>
+      <h1><span>Poker Night</span><span>Poker Face</span></h1>
+      <p class="tag">Going all in? Tell the unicorn at <b>poker.hillion.co.uk/allin</b></p>
+    </div>
+    <blockquote class="quote">
+      <p>&ldquo;When the fun stops, stop.&rdquo;</p>
+      <cite>&mdash; Jonathan Watson</cite>
+    </blockquote>
+  </header>
+
+  <div class="grid">
+    <section class="panel p-blinds">
+      <h2>Blinds</h2>
+      <div class="blinds">
+        <div class="bl">
+          <div class="blind"><div class="v" id="sb">1</div><div class="k">Small</div><div id="sb-chips"></div></div>
+          <div class="slash">/</div>
+          <div class="blind"><div class="v" id="bb">2</div><div class="k">Big</div><div id="bb-chips"></div></div>
+        </div>
+        <div class="lv">
+          <div class="level" id="level">Level 1</div>
+          <div class="ctl">
+            <button id="down" aria-label="Previous level">&minus;</button>
+            <button id="up" aria-label="Next level">+</button>
+          </div>
+        </div>
+      </div>    </section>
+
+    <section class="panel p-chips">
+      <h2>Chips</h2>
+      <div class="chips">
+        <div class="chip-wrap"><div class="chip white" style="--art: url(albums/evolve.jpg)"><span class="val">1</span></div><div class="chip-name">White<i>Believer</i></div></div>
+        <div class="chip-wrap"><div class="chip red" style="--art: url(albums/night-visions.jpg)"><span class="val">5</span></div><div class="chip-name">Red<i>Radioactive</i></div></div>
+        <div class="chip-wrap"><div class="chip green" style="--art: url(albums/origins.png)"><span class="val">10</span></div><div class="chip-name">Green<i>Natural</i></div></div>
+        <div class="chip-wrap"><div class="chip blue" style="--art: url(albums/smoke-mirrors.png)"><span class="val">25</span></div><div class="chip-name">Blue<i>I Bet My Life</i></div></div>
+        <div class="chip-wrap"><div class="chip black" style="--art: url(albums/night-visions.jpg)"><span class="val">100</span></div><div class="chip-name">Black<i>Demons</i></div></div>
+      </div>
+    </section>
+
+    <section class="panel wide">
+      <h2>Hands</h2>
+      <table class="hands">
+        <thead>
+          <tr><th></th><th>Hand</th><th class="n">Chance</th><th class="n hide-sm">Odds</th><th class="hide-sm"></th></tr>
+        </thead>
+        <tbody id="hands"></tbody>
+      </table>
+      <p class="foot">Chance that the best five cards out of seven (two in the hole, five on the board) make each hand, out of all 133,784,560 seven-card deals from a 52-card deck.</p>
+      <div class="psa" aria-live="polite">
+        <div class="psa-head">
+          <div class="psa-badge">Public Information</div>
+          <h3 id="psa-dept"></h3>
+        </div>
+        <div class="psa-big"><b id="psa-num"></b><span id="psa-label"></span></div>
+        <ul id="psa-items"></ul>
+        <p class="psa-foot" id="psa-sign"></p>
+        <div class="ticker"><span>&#9733; Tonight's house edge: whoever's dealing &#9733; A free bet is never free &#9733; The unicorn does not endorse any bookmaker &#9733; Jonathan Watson was unavailable for comment &#9733; Please gamble responsibly, by which we mean with your mates' money &#9733; The odds are on the TV, which is more than most adverts manage &#9733;&nbsp;</span></div>
+      </div>
+    </section>
+  </div>
+
+  <footer>&#x1F984; May the river be kind.</footer>
+</main>
+
+<script src="deck.js?v=3"></script>
+<script>
+  const levels = [[1, 2], [2, 4], [3, 6], [5, 10], [10, 20], [15, 30], [25, 50], [50, 100], [75, 150], [100, 200], [200, 400], [500, 1000]];
+  let level = 0;
+  try { level = Math.min(levels.length - 1, Math.max(0, parseInt(localStorage.getItem("level") || "0", 10) || 0)); } catch (e) {}
+  const denominations = [[100, "black"], [25, "blue"], [10, "green"], [5, "red"], [1, "white"]];
+  function chipsFor(amount) {
+    let html = "", total = 0;
+    const parts = [];
+    for (const [value, colour] of denominations) {
+      const n = Math.floor(amount / value);
+      if (!n) continue;
+      amount -= n * value;
+      total += n;
+      parts.push(n + " " + colour);
+      html += ('<span class="chip mini ' + colour + '" data-v="' + value + '"></span>').repeat(n);
+    }
+    return '<div class="stack">' + html + '</div><div class="count"><b>' + total + (total === 1 ? " chip" : " chips") + "</b><br>" + parts.join(" + ") + "</div>";
+  }
+  function showBlinds() {
+    const [sb, bb] = levels[level];
+    document.getElementById("sb").textContent = sb;
+    document.getElementById("bb").textContent = bb;
+    document.querySelector(".bl").classList.toggle("long", bb >= 100);
+    document.getElementById("sb-chips").innerHTML = chipsFor(sb);
+    document.getElementById("bb-chips").innerHTML = chipsFor(bb);
+    const n = levels[level + 1];
+    document.getElementById("level").textContent = "Level " + (level + 1) + (n ? " · next " + n[0] + "/" + n[1] : " · final");
+    try { localStorage.setItem("level", String(level)); } catch (e) {}
+  }
+  document.getElementById("up").onclick = () => { if (level < levels.length - 1) { level++; showBlinds(); } };
+  document.getElementById("down").onclick = () => { if (level > 0) { level--; showBlinds(); } };
+  showBlinds();
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+  document.getElementById("fs").onclick = toggleFullscreen;
+
+  // A reload leaves full screen, so only reload once a new version is deployed.
+  let deployed;
+  async function checkForUpdate() {
+    try {
+      const page = await (await fetch(location.href, { cache: "no-store" })).text();
+      if (deployed === undefined) deployed = page;
+      else if (page !== deployed) location.reload();
+    } catch (e) {}
+  }
+  checkForUpdate();
+  setInterval(checkForUpdate, 60000);
+
+  // Three klaxons announce an all in. Browsers only allow sound after someone has
+  // interacted with the page, so a badge asks for a press.
+  const audio = new (window.AudioContext || window.webkitAudioContext)();
+  const soundBadge = document.getElementById("sound");
+  function unlockSound() {
+    audio.resume().then(() => { soundBadge.hidden = audio.state === "running"; });
+  }
+  ["click", "keydown", "touchstart"].forEach(ev => addEventListener(ev, unlockSound));
+  unlockSound();
+
+  function klaxons() {
+    if (audio.state !== "running") return;
+    const t = audio.currentTime;
+    const out = audio.createGain();
+    out.gain.value = 0.35;
+    out.connect(audio.destination);
+    // Clipping the horn gives it the rasp of a real klaxon.
+    const rasp = audio.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) curve[i] = Math.tanh((i / 128 - 1) * 4);
+    rasp.curve = curve;
+    const nasal = audio.createBiquadFilter();
+    nasal.type = "bandpass";
+    nasal.frequency.value = 900;
+    nasal.Q.value = 1.2;
+    rasp.connect(nasal).connect(out);
+    // Three ah-oo-gahs: a low start, a swoop up, and a sag at the end.
+    for (let n = 0; n < 3; n++) {
+      const start = t + n * 0.8;
+      [1, 1.007].forEach(detune => {
+        const osc = audio.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(140 * detune, start);
+        osc.frequency.exponentialRampToValueAtTime(420 * detune, start + 0.28);
+        osc.frequency.setValueAtTime(420 * detune, start + 0.45);
+        osc.frequency.exponentialRampToValueAtTime(330 * detune, start + 0.62);
+        const env = audio.createGain();
+        env.gain.setValueAtTime(0.001, start);
+        env.gain.exponentialRampToValueAtTime(0.5, start + 0.04);
+        env.gain.setValueAtTime(0.5, start + 0.58);
+        env.gain.exponentialRampToValueAtTime(0.001, start + 0.66);
+        osc.connect(env).connect(rasp);
+        osc.start(start);
+        osc.stop(start + 0.7);
+      });
+    }
+  }
+
+  // Phones on /allin announce an all in; the unicorn takes over the screen for a while.
+  let allinTimer;
+  function allIn(name) {
+    klaxons();
+    const overlay = document.getElementById("allin");
+    document.getElementById("allin-name").textContent = name + " is all in!";
+    overlay.classList.remove("on");
+    void overlay.offsetWidth;
+    overlay.classList.add("on");
+    clearTimeout(allinTimer);
+    allinTimer = setTimeout(() => overlay.classList.remove("on"), 8000);
+  }
+  if (location.hash === "#allin") addEventListener("load", () => allIn("Someone"));
+  try {
+    new EventSource("/events").addEventListener("allin", e => allIn(JSON.parse(e.data).name));
+  } catch (e) {}
+
+  // Keep the TV awake: ask for a screen wake lock where the browser supports it,
+  // and keep a muted video playing, which holds off the TV's own screen saver.
+  async function keepAwake() {
+    try { if (navigator.wakeLock && document.visibilityState === "visible") await navigator.wakeLock.request("screen"); } catch (e) {}
+    const video = document.getElementById("keepawake");
+    if (video.paused) video.play().catch(() => {});
+  }
+  document.addEventListener("visibilitychange", keepAwake);
+  document.addEventListener("click", keepAwake);
+  document.addEventListener("keydown", keepAwake);
+  keepAwake();
+
+  // Hands for 45 seconds, then 15 seconds of public information, a different bulletin each time.
+  const bulletins = [
+    {
+      dept: "The Ministry of Stopping When the Fun Stops",
+      num: "£15bn",
+      label: "a year, kept by gambling firms in Great Britain once the winnings are paid out. They call it \"gross gambling yield\". You may know it as \"your money\".",
+      items: [
+        ["\"When the fun stops, stop\"", "was written in 2015 by the gambling industry's own trade body. Marking your own homework, but with more adverts."],
+        ["A 2022 study", "found the slogan made no measurable difference to how much people bet. Jonathan Watson's version is under peer review."],
+        ["In 2021", "it was replaced by \"Take time to think\", which tested better. With them."],
+        ["\"High Stakes\"", "was the actual title of the government's 2023 gambling white paper. Nobody said who was holding the cards."],
+      ],
+      sign: "The fun has not stopped. Please continue.",
+    },
+    {
+      dept: "The Department for Odds & Ends",
+      num: "866,000 years",
+      label: "of buying a Lotto ticket every week before you'd expect to win the jackpot (1 in 45,057,474). Start now and you're due in about 868,000 AD.",
+      items: [
+        ["1,456×", "likelier: a royal flush tonight compared with that jackpot. And nobody makes you queue at a newsagent."],
+        ["27p", "is what £10 on red at European roulette loses on average, every single spin. A hundred spins is a takeaway, gone."],
+        ["£100 a spin", "was allowed on fixed-odds betting terminals until 2019. Now it's £2, so losing a ton takes fifty spins. Progress."],
+        ["£5 a spin", "became the cap on online slots in 2025, and £2 for 18 to 24 year olds. Before that there was no limit at all."],
+      ],
+      sign: "The maths has not stopped. Please continue.",
+    },
+    {
+      dept: "The Office for High Street Regeneration",
+      num: "6,000+",
+      label: "betting shops still on Britain's high streets, thoughtfully placed where people can least afford them.",
+      items: [
+        ["Handy", "for when the bank, the post office and the pound shop have all closed."],
+        ["Shirt fronts", "in the Premier League are gambling-free from this season. The sleeves, hoardings, half-time ads and the ads between the ads are not."],
+        ["Win too often", "and many bookmakers will limit your account. The house always wins, and when it doesn't, it changes the rules."],
+        ["Since 2025", "the industry has had to pay a statutory levy for research and treatment, rather than donating whatever it felt like."],
+      ],
+      sign: "The adverts have not stopped. Please continue.",
+    },
+  ];
+  let bulletin = 0;
+  function showBulletin() {
+    const b = bulletins[bulletin++ % bulletins.length];
+    document.getElementById("psa-dept").textContent = "A message from " + b.dept;
+    document.getElementById("psa-num").textContent = b.num;
+    document.getElementById("psa-label").textContent = b.label;
+    document.getElementById("psa-items").innerHTML = b.items.map(([head, rest]) => "<li><b>" + head + "</b> " + rest + "</li>").join("");
+    document.getElementById("psa-sign").textContent = b.sign;
+  }
+  const handsPanel = document.querySelector(".wide");
+  function psaCycle() {
+    showBulletin();
+    handsPanel.classList.add("show-psa");
+    setTimeout(() => handsPanel.classList.remove("show-psa"), 15000);
+  }
+  setTimeout(() => { psaCycle(); setInterval(psaCycle, 60000); }, 45000);
+  const preview = location.hash.match(/^#psa(\d?)$/);
+  if (preview) {
+    bulletin = Number(preview[1] || 0);
+    showBulletin();
+    handsPanel.classList.add("show-psa");
+  }
+
+  // TV remotes send arrow keys.
+  document.addEventListener("keydown", e => {
+    if (e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "+" || e.key === "=") document.getElementById("up").click();
+    else if (e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "-") document.getElementById("down").click();
+    else if (e.key === "f" || e.key === "Enter") toggleFullscreen();
+    else return;
+    e.preventDefault();
+  });
+  let idle;
+  function wake() {
+    document.body.classList.remove("idle");
+    clearTimeout(idle);
+    idle = setTimeout(() => document.body.classList.add("idle"), 3000);
+  }
+  document.addEventListener("mousemove", wake);
+  wake();
+
+  const total = 133784560;
+  const hands = [
+    ["Royal flush", 4324, "A♠ K♠ Q♠ J♠ 10♠"],
+    ["Straight flush", 37260, "9♥ 8♥ 7♥ 6♥ 5♥"],
+    ["Four of a kind", 224848, "Q♣ Q♦ Q♥ Q♠ 7♦"],
+    ["Full house", 3473184, "K♠ K♥ K♦ 4♣ 4♠"],
+    ["Flush", 4047644, "A♦ J♦ 8♦ 6♦ 2♦"],
+    ["Straight", 6180020, "10♣ 9♦ 8♠ 7♥ 6♣"],
+    ["Three of a kind", 6461620, "8♠ 8♥ 8♦ K♣ 3♠"],
+    ["Two pair", 31433400, "J♥ J♣ 5♠ 5♦ A♣"],
+    ["One pair", 58627800, "10♥ 10♠ A♦ 9♣ 4♥"],
+    ["High card", 23294460, "A♣ Q♦ 9♠ 6♥ 3♣"],
+  ];
+  const maxPct = Math.max(...hands.map(h => h[1])) / total * 100;
+  const tbody = document.getElementById("hands");
+  hands.forEach(([name, count, example], i) => {
+    const pct = count / total * 100;
+    const pctText = pct < 0.1 ? pct.toFixed(4) + "%" : pct < 10 ? pct.toFixed(2) + "%" : pct.toFixed(1) + "%";
+    const oneIn = total / count;
+    const oddsText = oneIn < 10 ? "1 in " + oneIn.toFixed(1) : "1 in " + Math.round(oneIn).toLocaleString("en-GB");
+    const cards = example.split(" ").map(code => {
+      const c = deckCard[code];
+      return '<span class="card ' + c.era + (c.red ? " r" : "") + '" data-card="' + code + '"><b>' + code + '</b><img src="' + c.icon + '" alt=""></span>';
+    }).join("");
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td class="rank">' + (i + 1) + "</td>" +
+      '<td><div class="hn"><div class="hand-name">' + name + '</div><div class="cards">' + cards + "</div></div></td>" +
+      '<td class="n">' + pctText + "</td>" +
+      '<td class="n hide-sm">' + oddsText + "</td>" +
+      '<td class="hide-sm" style="width:30%"><div class="bar"><i style="width:' + Math.max(0.6, pct / maxPct * 100) + '%"></i></div></td>';
+    tbody.appendChild(tr);
+  });
+</script>
+<div class="allin" id="allin" aria-live="assertive"><img src="unicorn.svg" alt=""><h2 id="allin-name"></h2></div>
+<div class="parade" aria-hidden="true">
+  <img src="dancers/meat.svg" alt=""><img src="dancers/bubbles.svg" alt=""><img src="dancers/lobster.svg" alt=""><img src="dancers/telephone.svg" alt="">
+</div>
+</body>
+</html>
