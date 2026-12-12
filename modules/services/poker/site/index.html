@@ -463,7 +463,7 @@
   checkForUpdate();
   setInterval(checkForUpdate, 60000);
 
-  // Three klaxons announce an all in. Browsers only allow sound after someone has
+  // Air horns announce an all in. Browsers only allow sound after someone has
   // interacted with the page, so a badge asks for a press.
   const audio = new (window.AudioContext || window.webkitAudioContext)();
   const soundBadge = document.getElementById("sound");
@@ -473,40 +473,41 @@
   ["click", "keydown", "touchstart"].forEach(ev => addEventListener(ev, unlockSound));
   unlockSound();
 
-  function klaxons() {
+  function airHorns() {
     if (audio.state !== "running") return;
     const t = audio.currentTime;
     const out = audio.createGain();
-    out.gain.value = 0.35;
+    out.gain.value = 0.3;
     out.connect(audio.destination);
-    // Clipping the horn gives it the rasp of a real klaxon.
+    // Clipping gives the horns the rasp of a canned air horn.
     const rasp = audio.createWaveShaper();
     const curve = new Float32Array(256);
-    for (let i = 0; i < 256; i++) curve[i] = Math.tanh((i / 128 - 1) * 4);
+    for (let i = 0; i < 256; i++) curve[i] = Math.tanh((i / 128 - 1) * 5);
     rasp.curve = curve;
-    const nasal = audio.createBiquadFilter();
-    nasal.type = "bandpass";
-    nasal.frequency.value = 900;
-    nasal.Q.value = 1.2;
-    rasp.connect(nasal).connect(out);
-    // Three ah-oo-gahs: a low start, a swoop up, and a sag at the end.
-    for (let n = 0; n < 3; n++) {
-      const start = t + n * 0.8;
-      [1, 1.007].forEach(detune => {
+    const bright = audio.createBiquadFilter();
+    bright.type = "peaking";
+    bright.frequency.value = 2500;
+    bright.gain.value = 8;
+    rasp.connect(bright).connect(out);
+    // Der der der der derrrrr: four quick blasts, then a long one, from three horns at once.
+    const blasts = [[0, 0.13], [0.18, 0.13], [0.36, 0.13], [0.54, 0.13], [0.74, 1.1]];
+    for (const [offset, length] of blasts) {
+      const start = t + offset;
+      [440, 444, 554].forEach(freq => {
         const osc = audio.createOscillator();
         osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(140 * detune, start);
-        osc.frequency.exponentialRampToValueAtTime(420 * detune, start + 0.28);
-        osc.frequency.setValueAtTime(420 * detune, start + 0.45);
-        osc.frequency.exponentialRampToValueAtTime(330 * detune, start + 0.62);
+        osc.frequency.setValueAtTime(freq * 1.03, start);
+        osc.frequency.exponentialRampToValueAtTime(freq, start + 0.05);
+        osc.frequency.setValueAtTime(freq, start + length - 0.1);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.94, start + length);
         const env = audio.createGain();
         env.gain.setValueAtTime(0.001, start);
-        env.gain.exponentialRampToValueAtTime(0.5, start + 0.04);
-        env.gain.setValueAtTime(0.5, start + 0.58);
-        env.gain.exponentialRampToValueAtTime(0.001, start + 0.66);
+        env.gain.exponentialRampToValueAtTime(0.35, start + 0.015);
+        env.gain.setValueAtTime(0.35, start + length - 0.03);
+        env.gain.exponentialRampToValueAtTime(0.001, start + length);
         osc.connect(env).connect(rasp);
         osc.start(start);
-        osc.stop(start + 0.7);
+        osc.stop(start + length + 0.02);
       });
     }
   }
@@ -514,7 +515,7 @@
   // Phones on /allin announce an all in; the unicorn takes over the screen for a while.
   let allinTimer;
   function allIn(name) {
-    klaxons();
+    airHorns();
     const overlay = document.getElementById("allin");
     document.getElementById("allin-name").textContent = name + " is all in!";
     overlay.classList.remove("on");
