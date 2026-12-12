@@ -104,6 +104,7 @@
             gitea-actions-runner = final.unstable.gitea-actions-runner;
           };
           "llm-proxy" = final.callPackage ./pkgs/llm-proxy.nix { };
+          "merge-bot" = final.callPackage ./pkgs/merge-bot.nix { };
           "piPackages"."pi-web-access" = final.callPackage ./pkgs/pi-web-access.nix { };
           "piPackages"."background-subagents" = final.callPackage ./pkgs/pi-background-subagents { };
           "piPackages"."loop" = final.callPackage ./pkgs/pi-loop { };
@@ -200,6 +201,7 @@
 
           packages.caddy-with-dns = pkgs.caddy-with-dns;
           packages.llm-proxy = pkgs.llm-proxy;
+          packages.merge-bot = pkgs.merge-bot;
           packages.pi-web-access = pkgs.piPackages.pi-web-access;
 
           devShells.default = pkgs.mkShell {
