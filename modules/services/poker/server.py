@@ -1,7 +1,7 @@
 """Serves the poker night site, and passes all-in announcements from phones to the TV.
 
-GET /events is a server-sent event stream; POST /api/allin with {"name": ...}
-sends an "allin" event to every open stream.
+GET /events is a server-sent event stream; POST /api/allin or /api/out with
+{"name": ...} sends an "allin" or "out" event to every open stream.
 """
 
 import argparse
@@ -21,7 +21,7 @@ listeners_lock = threading.Lock()
 last_announcement = 0.0
 
 
-def announce(name):
+def announce(event, name):
     global last_announcement
     with listeners_lock:
         now = time.monotonic()
@@ -29,7 +29,7 @@ def announce(name):
             return False
         last_announcement = now
         for q in listeners:
-            q.put(name)
+            q.put((event, name))
     return True
 
 
@@ -53,7 +53,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        if self.path != "/api/allin":
+        event = {"/api/allin": "allin", "/api/out": "out"}.get(self.path)
+        if event is None:
             self.send_error(404)
             return
         try:
@@ -63,7 +64,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, AttributeError):
             self.send_error(400)
             return
-        sent = announce(name or "Someone")
+        sent = announce(event, name or "Someone")
         self.send_response(202 if sent else 429)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -79,11 +80,9 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             while True:
                 try:
-                    name = q.get(timeout=15)
+                    event, name = q.get(timeout=15)
                     payload = json.dumps({"name": name})
-                    self.wfile.write(
-                        f"event: allin\ndata: {payload}\n\n".encode()
-                    )
+                    self.wfile.write(f"event: {event}\ndata: {payload}\n\n".encode())
                 except queue.Empty:
                     self.wfile.write(b": ping\n\n")
                 self.wfile.flush()

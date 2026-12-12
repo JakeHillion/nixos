@@ -349,7 +349,7 @@
     <img class="unicorn" src="unicorn.svg" alt="A unicorn with a stack of chips">
     <div>
       <h1><span>Poker Night</span><span>Poker Face</span></h1>
-      <p class="tag">Going all in? Tell the unicorn at <b>poker.hillion.co.uk/allin</b></p>
+      <p class="tag">All in or knocked out? Tell the unicorn at <b>poker.hillion.co.uk/allin</b></p>
     </div>
     <blockquote class="quote">
       <p>&ldquo;When the fun stops, stop.&rdquo;</p>
@@ -412,6 +412,7 @@
 </main>
 
 <script src="deck.js?v=3"></script>
+<script src="bust.js?v=1"></script>
 <script>
   const levels = [[1, 2], [2, 4], [3, 6], [5, 10], [10, 20], [15, 30], [25, 50], [50, 100], [75, 150], [100, 200], [200, 400], [500, 1000]];
   let level = 0;
@@ -512,7 +513,7 @@
     }
   }
 
-  // Phones on /allin announce an all in; the unicorn takes over the screen for a while.
+  // Phones on /allin announce an all in or a knockout; the unicorn takes over the screen for a while.
   let allinTimer;
   function allIn(name) {
     airHorns();
@@ -526,7 +527,9 @@
   }
   if (location.hash === "#allin") addEventListener("load", () => allIn("Someone"));
   try {
-    new EventSource("/events").addEventListener("allin", e => allIn(JSON.parse(e.data).name));
+    const events = new EventSource("/events");
+    events.addEventListener("allin", e => allIn(JSON.parse(e.data).name));
+    events.addEventListener("out", e => unicornBust(JSON.parse(e.data).name));
   } catch (e) {}
 
   // Keep the TV awake: ask for a screen wake lock where the browser supports it,
