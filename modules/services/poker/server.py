@@ -39,11 +39,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
+    def send_header(self, keyword, value):
+        # Every file in the Nix store is dated 1970, so a date can't tell two
+        # versions apart; without one, browsers fetch the file again.
+        if keyword.lower() != "last-modified":
+            super().send_header(keyword, value)
+
     def do_GET(self):
         if self.path == "/events":
             self.stream_events()
-        else:
-            super().do_GET()
+            return
+        del self.headers["If-Modified-Since"]
+        super().do_GET()
 
     def do_POST(self):
         if self.path != "/api/allin":
