@@ -120,7 +120,7 @@
       };
       four = {
         type = "disk";
-        device = "/dev/nvme1n1";
+        device = "/dev/nvme3n1";
         content = {
           type = "gpt";
           partitions = {
