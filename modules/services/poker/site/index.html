@@ -44,12 +44,16 @@
   header { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
   .unicorn { width: 132px; height: 132px; filter: drop-shadow(0 6px 18px rgba(255,80,200,.6)); animation: prance 3s ease-in-out infinite; }
   @keyframes prance { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(3deg); } }
-  h1 {
-    margin: 0; font-size: clamp(2.4rem, 7vw, 4.4rem); letter-spacing: .04em; line-height: 1.2; padding-bottom: .08em;
+  h1 { margin: 0; display: grid; font-size: clamp(2.4rem, 7vw, 4.4rem); letter-spacing: .04em; line-height: 1.2; }
+  /* The two titles share one cell and cross-fade. */
+  h1 span {
+    grid-area: 1 / 1; padding-bottom: .08em; white-space: nowrap;
     background: linear-gradient(90deg, #ff5f9e, #ffd36b, #6bffb8, #6bc7ff, #c56bff, #ff5f9e);
     background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
-    animation: rainbow 6s linear infinite; text-shadow: none;
+    animation: rainbow 6s linear infinite, swap 12s ease-in-out infinite;
   }
+  h1 span + span { animation-delay: 0s, -6s; }
+  @keyframes swap { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } }
   @keyframes rainbow { to { background-position: 200% center; } }
   .tag { color: var(--muted); margin: 6px 0 0; }
   .quote { flex: 1; margin: 0 0 0 auto; padding: 0 16px; text-align: center; font-style: italic; }
@@ -203,9 +207,9 @@
 </head>
 <body>
 <div class="sky" aria-hidden="true">
-  <img src="albums/night-visions.jpg" alt=""><img src="albums/smoke-mirrors.png" alt=""><img src="albums/evolve.jpg" alt=""><img src="albums/origins.png" alt="">
-  <img src="albums/evolve.jpg" alt=""><img src="albums/origins.png" alt=""><img src="albums/night-visions.jpg" alt=""><img src="albums/smoke-mirrors.png" alt="">
-  <img src="albums/origins.png" alt=""><img src="albums/night-visions.jpg" alt=""><img src="albums/smoke-mirrors.png" alt=""><img src="albums/evolve.jpg" alt="">
+  <img src="albums/night-visions.jpg" alt=""><img src="albums/the-fame.png" alt=""><img src="albums/evolve.jpg" alt=""><img src="albums/fame-monster.png" alt="">
+  <img src="albums/born-this-way.png" alt=""><img src="albums/origins.png" alt=""><img src="albums/chromatica.png" alt=""><img src="albums/smoke-mirrors.png" alt="">
+  <img src="albums/smoke-mirrors.png" alt=""><img src="albums/fame-monster.png" alt=""><img src="albums/night-visions.jpg" alt=""><img src="albums/the-fame.png" alt="">
 </div>
 <div class="grain" aria-hidden="true"></div>
 
@@ -215,7 +219,7 @@
   <header>
     <img class="unicorn" src="unicorn.svg" alt="A unicorn with a stack of chips">
     <div>
-      <h1>Poker Night</h1>
+      <h1><span>Poker Night</span><span>Poker Face</span></h1>
       <p class="tag">Shuffle up and deal. The unicorn is watching.</p>
     </div>
     <blockquote class="quote">
