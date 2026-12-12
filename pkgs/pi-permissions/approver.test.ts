@@ -56,6 +56,8 @@ test("request carries untrusted strings as JSON and only the specified fields", 
 	assert.deepEqual(p.proposed_tool_call, { tool: "bash", cwd: call.cwd, input: { command: "ls" } });
 	const g = buildReviewRequest({ userMessages: [], call, sessionGrants: ["jj st"] });
 	assert.deepEqual(JSON.parse(g.slice(g.indexOf("{"))).session_grants, ["jj st"]);
+	const s = buildReviewRequest({ userMessages: [], call, sessionGrants: [], scratchpad: "/tmp/pi-1000/s" });
+	assert.equal(JSON.parse(s.slice(s.indexOf("{"))).scratchpad, "/tmp/pi-1000/s");
 });
 
 test("parses a decision, fenced or not", () => {

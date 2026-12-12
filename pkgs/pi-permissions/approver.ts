@@ -24,6 +24,7 @@ export interface ReviewRequest {
 	userMessages: string[];
 	call: ProposedCall;
 	sessionGrants: string[];
+	scratchpad?: string;
 }
 
 /** The jj commit the root session started from, for the provenance tool. */
@@ -93,6 +94,7 @@ export function buildReviewRequest(req: ReviewRequest): string {
 		proposed_tool_call: { tool: req.call.tool, cwd: req.call.cwd, input: req.call.input },
 	};
 	if (req.sessionGrants.length > 0) payload.session_grants = req.sessionGrants;
+	if (req.scratchpad) payload.scratchpad = req.scratchpad;
 	return `Review this proposed tool call.\n\n${JSON.stringify(payload, null, 2)}`;
 }
 
