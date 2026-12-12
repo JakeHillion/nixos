@@ -14,6 +14,8 @@
     custom.defaults = true;
     custom.profiles.laptop = true;
 
+    environment.etc."merge-queue-test".source = pkgs.runCommand "merge-queue-test" { } "exit 1";
+
     ogygia.nebula = {
       groups = [ "legacy-full-access" ];
       pubKey = ''
