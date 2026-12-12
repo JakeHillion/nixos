@@ -123,6 +123,9 @@
     font-weight: 900; font-size: .85rem; border: 2px dashed rgba(255,255,255,.6); box-shadow: 0 2px 6px rgba(0,0,0,.5);
   }
   .chips .chip.white .val { border-color: rgba(0,0,0,.25); }
+  /* The covers turn like records: 33⅓ RPM is one turn every 1.8 seconds. */
+  .chips .chip::after { animation: record 1.8s linear infinite; }
+  @keyframes record { to { transform: rotate(360deg); } }
   .chips .chip.black .val { font-size: .7rem; }
 
   /* Hands */
