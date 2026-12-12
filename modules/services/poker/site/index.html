@@ -146,6 +146,53 @@
   }
 
   footer { text-align: center; color: var(--muted); margin-top: 28px; font-size: .85rem; }
+
+  #fs { position: fixed; right: 16px; top: 16px; z-index: 2; }
+  :fullscreen #fs { display: none; }
+  body.idle, body.idle * { cursor: none !important; }
+
+  /* Landscape screens such as a TV: everything on one screen, sized to the viewport. */
+  @media (min-aspect-ratio: 4/3) and (min-width: 900px) {
+    html, body { height: 100%; overflow: hidden; }
+    main { max-width: none; height: 100vh; padding: 3vh 3vw; display: flex; flex-direction: column; gap: 2.5vh; }
+    header { gap: 2vw; flex-wrap: nowrap; }
+    .unicorn { width: 15vh; height: 15vh; }
+    h1 { font-size: 9vh; }
+    .tag { font-size: 2.4vh; }
+    .grid {
+      flex: 1; min-height: 0; margin: 0; gap: 2.5vh 2vw;
+      grid-template-columns: 0.8fr 1.2fr; grid-template-rows: minmax(0, 1fr) auto;
+    }
+    .panel { min-height: 0; }
+    .blinds { flex-wrap: nowrap; }
+    .chips { flex-wrap: nowrap; gap: 1vw; }
+    .p-blinds { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; justify-content: center; }
+    .p-chips { grid-column: 1; grid-row: 2; }
+    .wide { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+    .panel { padding: 2.5vh 1.8vw; border-radius: 2vh; }
+    h2 { font-size: 2.6vh; margin-bottom: 1.5vh; }
+    .blind .v, .slash { font-size: 20vh; }
+    .blind .k { font-size: 2.4vh; }
+    .bl { gap: 2vw; }
+    .level, .next-up { font-size: 2.8vh; }
+    button { font-size: 2.8vh; padding: .8vh 1.4vw; border-radius: 1vh; }
+    .chip { width: 10.5vh; height: 10.5vh; margin-bottom: 1vh; }
+    .chip::after { inset: 1.7vh; font-size: 3vh; border-width: .35vh; }
+    .chip-name { font-size: 2.2vh; }
+    .hands { flex: 1; }
+    .hands th { font-size: 1.8vh; padding: .8vh .6vw; }
+    .hands td { font-size: 2.4vh; padding: .55vh .6vw; }
+    .hide-sm { display: table-cell; }
+    .hand-name { white-space: nowrap; }
+    .hands td:last-child { width: 14% !important; }
+    .bar { min-width: 0; }
+    .hn { display: flex; align-items: center; justify-content: space-between; gap: 1vw; }
+    .card { width: 3.6vh; height: 4.6vh; font-size: 1.7vh; border-radius: .5vh; }
+    .cards { gap: .4vh; margin-top: 0; }
+    .bar { height: 1.2vh; }
+    .foot { font-size: 1.7vh; margin: 1vh 0 0; }
+    footer { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -154,6 +201,8 @@
   <div class="burst b4"></div><div class="burst b5"></div><div class="rings"></div>
 </div>
 <div class="grain" aria-hidden="true"></div>
+
+<button id="fs" aria-label="Full screen">Full screen</button>
 
 <main>
   <header>
@@ -165,7 +214,7 @@
   </header>
 
   <div class="grid">
-    <section class="panel">
+    <section class="panel p-blinds">
       <h2>Blinds</h2>
       <div class="blinds">
         <div class="bl">
@@ -184,7 +233,7 @@
       <div class="next-up" id="next"></div>
     </section>
 
-    <section class="panel">
+    <section class="panel p-chips">
       <h2>Chips</h2>
       <div class="chips">
         <div class="chip-wrap"><div class="chip white" data-v="1"></div><div class="chip-name">White</div></div>
@@ -227,6 +276,29 @@
   document.getElementById("down").onclick = () => { if (level > 0) { level--; showBlinds(); } };
   showBlinds();
 
+  const fs = document.getElementById("fs");
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+  fs.onclick = toggleFullscreen;
+  // TV remotes send arrow keys.
+  document.addEventListener("keydown", e => {
+    if (e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "+" || e.key === "=") document.getElementById("up").click();
+    else if (e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "-") document.getElementById("down").click();
+    else if (e.key === "f" || e.key === "Enter") toggleFullscreen();
+    else return;
+    e.preventDefault();
+  });
+  let idle;
+  function wake() {
+    document.body.classList.remove("idle");
+    clearTimeout(idle);
+    idle = setTimeout(() => document.body.classList.add("idle"), 3000);
+  }
+  document.addEventListener("mousemove", wake);
+  wake();
+
   const total = 133784560;
   const hands = [
     ["Royal flush", 4324, "A♠ K♠ Q♠ J♠ 10♠"],
@@ -254,7 +326,7 @@
     const tr = document.createElement("tr");
     tr.innerHTML =
       '<td class="rank">' + (i + 1) + "</td>" +
-      '<td><div class="hand-name">' + name + '</div><div class="cards">' + cards + "</div></td>" +
+      '<td><div class="hn"><div class="hand-name">' + name + '</div><div class="cards">' + cards + "</div></div></td>" +
       '<td class="n">' + pctText + "</td>" +
       '<td class="n hide-sm">' + oddsText + "</td>" +
       '<td class="hide-sm" style="width:30%"><div class="bar"><i style="width:' + Math.max(0.6, pct / maxPct * 100) + '%"></i></div></td>';
