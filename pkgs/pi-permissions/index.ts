@@ -5,11 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-	createBashToolDefinition,
 	createEditToolDefinition,
 	createWriteToolDefinition,
 	type ExtensionAPI,
 	type ExtensionContext,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import {
 	type Baseline,
@@ -25,6 +25,7 @@ import { resolveToCwd } from "./provenance.ts";
 export const MODEL = "openai/gpt-6.2-sol:high";
 export const ROOT_FLAG = "permission-root-session";
 export const ROOT_EVENT = "permissions:root-session";
+export const BASH_HOOKS = "bash:hooks";
 const READ_ONLY = new Set(["read", "grep", "find", "ls"]);
 const GRANT_ENTRY = "permission-grant";
 const BASELINE_ENTRY = "permission-baseline";
@@ -154,10 +155,14 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 
 	// Pi checks a whole batch of calls before running any of them in parallel, so a call
 	// could be judged against a file a sibling call then changes. One sequential tool
-	// makes Pi check and run each call of its batch in turn.
-	for (const create of [createBashToolDefinition, createEditToolDefinition, createWriteToolDefinition]) {
+	// makes Pi check and run each call of its batch in turn. The bash extension
+	// registers bash, so bash is made sequential through its hook.
+	for (const create of [createEditToolDefinition, createWriteToolDefinition]) {
 		pi.registerTool({ ...create(process.cwd()), executionMode: "sequential" });
 	}
+	pi.events.on(BASH_HOOKS, (add: (hook: unknown) => void) =>
+		add({ definition: (d: ToolDefinition) => ({ ...d, executionMode: "sequential" }) }),
+	);
 
 	pi.on("session_start", async (_event, ctx) => {
 		const own = ctx.sessionManager.getBranch();

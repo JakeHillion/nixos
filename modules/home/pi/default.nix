@@ -5,7 +5,27 @@ let
   user = config.custom.user;
   piPackage = pkgs.unstable.pi-coding-agent;
   piWebAccess = pkgs.piPackages.pi-web-access;
+  # Started by an agent's tool, Pi joins that agent's scope, whose supervisor
+  # cleans up after it, rather than starting its own outside the agent's tree.
+  piInScope = pkgs.writeShellScriptBin "pi" ''
+    cgroup=/sys/fs/cgroup$(${pkgs.coreutils}/bin/cut -d: -f3 /proc/self/cgroup)
+    scope=''${cgroup%/*}
+    if [ "$cgroup" != "$scope/main" ] && [ -d "$scope/main" ] && [ -d "$scope/supervisor" ]; then
+      ${pkgs.coreutils}/bin/mkdir -p "$scope/tools"
+      echo $$ > "$scope/main/cgroup.procs"
+      exec ${lib.getExe piPackage} "$@"
+    fi
+    exec ${lib.getExe pkgs.agent-scope} Pi ${lib.getExe piPackage} "$@"
+  '';
   piExtensions = pkgs.linkFarm "pi-extensions" [
+    {
+      name = "bash";
+      path = pkgs.piPackages.bash;
+    }
+    {
+      name = "cgroup";
+      path = pkgs.piPackages.cgroup;
+    }
     {
       name = "subagent";
       path = pkgs.piPackages.background-subagents;
@@ -168,7 +188,7 @@ in
 
     home-manager.users.${user} = { lib, ... }: {
       home = {
-        packages = [ piPackage ];
+        packages = [ piInScope ];
         sessionVariables = {
           PI_SKIP_VERSION_CHECK = "1";
           PI_TELEMETRY = "0";
