@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Poker Face Deck</title>
+<title>The Eras Deck</title>
 <link rel="icon" href="unicorn.svg">
 <style>
   :root { --ink: #fdf8ef; --muted: #d9cfe8; }
@@ -64,12 +64,11 @@
   }
 
   /* Each suit is an era. */
-  .fame    { --a: #f2f2f2; --b: #a9b0bb; --fg: #16161a; }
-  .monster { --a: #1c1c1c; --b: #3a2c0f; --fg: #f3c64b; }
-  .btw     { --a: #fbe3e8; --b: #c9184a; --fg: #3a0410; }
-  .chroma  { --a: #ff9ad5; --b: #7b2fff; --fg: #fff; }
-  .red .corner, .red .pip { color: #d62839; }
-  .chroma.red .corner, .chroma.red .pip { color: #fff; }
+  .rep      { --a: #15161b; --b: #3b3b44; --fg: #f4f2ed; }
+  .lover    { --a: #ffe0ee; --b: #e6c9f8; --fg: #48233d; }
+  .folklore { --a: #dde1d9; --b: #9da9a0; --fg: #202a25; }
+  .nineteen { --a: #e4f6ff; --b: #89c4e6; --fg: #15344b; }
+  .red .corner, .red .pip { color: #79152c; }
 </style>
 </head>
 <body>
@@ -81,8 +80,8 @@
 <main>
   <header>
     <img src="unicorn.svg" alt="">
-    <h1>The Poker Face Deck</h1>
-    <div class="eras"><span><b>♠</b> The Fame</span><span><b>♣</b> The Fame Monster &amp; ARTPOP</span><span><b>♥</b> Born This Way</span><span><b>♦</b> Chromatica</span></div>
+    <h1>The Eras Deck</h1>
+    <div class="eras"><span><b>♠</b> Reputation</span><span><b>♥</b> Lover</span><span><b>♣</b> folklore</span><span><b>♦</b> 1989</span></div>
   </header>
   <div class="deck" id="deck"></div>
   <p class="credit">Icons: <a href="https://github.com/jdecked/twemoji">Twemoji</a>, CC-BY 4.0.</p>
@@ -90,7 +89,7 @@
 <script src="deck.js?v=2"></script>
 <script>
   const deck = document.getElementById("deck");
-  for (const c of Object.values(gagaCard)) {
+  for (const c of Object.values(deckCard)) {
     const card = document.createElement("div");
     card.className = "card " + c.era + (c.red ? " red" : "") + (["K", "Q", "J"].includes(c.rank) ? " court" : "");
     card.dataset.card = c.code;

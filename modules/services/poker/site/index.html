@@ -142,7 +142,7 @@
   .rank { color: var(--muted); width: 1.5em; }
   .hand-name { font-weight: 700; }
   .cards { display: flex; gap: 3px; margin-top: 4px; }
-  /* Cards from the Poker Face deck (deck.html): each suit is a Lady Gaga era. */
+  /* Cards from The Eras Deck (deck.html): each suit is a Taylor Swift album. */
   .card {
     --a: #fff; --b: #ddd; --fg: #111;
     width: 30px; height: 42px; border-radius: 4px; padding: 2px; color: var(--fg);
@@ -154,11 +154,11 @@
   .card b { align-self: flex-start; white-space: nowrap; }
   .card img { width: 70%; aspect-ratio: 1; }
   .card.r b { color: #d62839; }
-  .card.fame    { --a: #f2f2f2; --b: #a9b0bb; --fg: #16161a; }
-  .card.monster { --a: #1c1c1c; --b: #3a2c0f; --fg: #f3c64b; }
-  .card.btw     { --a: #fbe3e8; --b: #c9184a; --fg: #3a0410; }
-  .card.chroma  { --a: #ff9ad5; --b: #7b2fff; --fg: #fff; }
-  .card.chroma.r b { color: #fff; }
+  .card.rep      { --a: #15161b; --b: #3b3b44; --fg: #f4f2ed; }
+  .card.lover    { --a: #ffe0ee; --b: #e6c9f8; --fg: #48233d; }
+  .card.folklore { --a: #dde1d9; --b: #9da9a0; --fg: #202a25; }
+  .card.nineteen { --a: #e4f6ff; --b: #89c4e6; --fg: #15344b; }
+  .card.lover.r b, .card.nineteen.r b { color: #79152c; }
   .bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); min-width: 80px; overflow: hidden; }
   .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #ff5f9e, #ffd36b, #6bffb8, #6bc7ff, #c56bff); }
   .foot { color: var(--muted); font-size: .85rem; margin-top: 12px; }
@@ -673,7 +673,7 @@
     const oneIn = total / count;
     const oddsText = oneIn < 10 ? "1 in " + oneIn.toFixed(1) : "1 in " + Math.round(oneIn).toLocaleString("en-GB");
     const cards = example.split(" ").map(code => {
-      const c = gagaCard[code];
+      const c = deckCard[code];
       return '<span class="card ' + c.era + (c.red ? " r" : "") + '" data-card="' + code + '"><b>' + code + '</b><img src="' + c.icon + '" alt=""></span>';
     }).join("");
     const tr = document.createElement("tr");
