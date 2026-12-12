@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   options.custom.services.poker = {
@@ -7,22 +7,20 @@
 
   config = lib.mkIf config.custom.services.poker.enable {
     # Reached over Nebula by the public vhost in modules/www/global.nix.
-    services.static-web-server = {
-      enable = true;
-      listen = "${config.custom.dns.nebula.ipv4}:8090";
-      root = ./site;
-      # The page is changed live while it is on screen, so browsers must check
-      # every file for a new version rather than caching scripts for a year.
-      configuration = {
-        general.cache-control-headers = false;
-        advanced.headers = [{
-          source = "**";
-          headers.Cache-Control = "no-cache";
-        }];
+    systemd.services.poker = {
+      description = "Poker night site";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "nebula-online@ogygia.service" ];
+      requires = [ "nebula-online@ogygia.service" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.python3}/bin/python3 ${./server.py} --root ${./site} --host ${config.custom.dns.nebula.ipv4} --port 8090";
+        DynamicUser = true;
+        Restart = "always";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        NoNewPrivileges = true;
       };
     };
-
-    # The Nebula address may not exist yet when the socket starts.
-    systemd.sockets.static-web-server.socketConfig.FreeBind = true;
   };
 }

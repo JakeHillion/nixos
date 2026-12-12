@@ -206,6 +206,33 @@
   #fs { position: fixed; right: 16px; top: 16px; z-index: 2; }
   :fullscreen #fs { display: none; }
   #keepawake { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; pointer-events: none; }
+
+  /* Someone went all in: the unicorn takes over the whole screen. */
+  .allin {
+    position: fixed; inset: 0; z-index: 2147483647; display: none; place-items: center; overflow: hidden;
+    background: #120a22;
+  }
+  .allin.on { display: grid; animation: allin-in .4s ease-out; }
+  .allin::before {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 300vmax; height: 300vmax; translate: -50% -50%;
+    background: repeating-conic-gradient(#ff2d6f 0 15deg, #ffb627 15deg 30deg, #6bffb8 30deg 45deg, #3a86ff 45deg 60deg, #c56bff 60deg 75deg);
+    opacity: .55; animation: sunburst 6s linear infinite;
+  }
+  .allin img {
+    position: relative; width: 85vmin; height: 85vmin;
+    filter: drop-shadow(0 0 4vmin rgba(255,255,255,.9));
+    animation: unicorn-spin 1.2s linear infinite, unicorn-pulse .6s ease-in-out infinite alternate;
+  }
+  .allin h2 {
+    position: absolute; left: 0; right: 0; bottom: 6vh; margin: 0; text-align: center;
+    font-size: 11vh; line-height: 1; font-weight: 900; letter-spacing: .02em; color: #fff;
+    text-shadow: 0 0 2vh #ff2d6f, 0 0 5vh #c56bff, 0 .6vh 0 #120a22; text-transform: uppercase;
+    animation: unicorn-pulse .6s ease-in-out infinite alternate;
+  }
+  @keyframes allin-in { from { opacity: 0; transform: scale(1.3); } }
+  @keyframes sunburst { to { rotate: 360deg; } }
+  @keyframes unicorn-spin { to { rotate: 360deg; } }
+  @keyframes unicorn-pulse { to { scale: 1.08; } }
   body.idle, body.idle * { cursor: none !important; }
 
   /* A parade of dancers along the bottom of the screen. */
@@ -315,7 +342,7 @@
     <img class="unicorn" src="unicorn.svg" alt="A unicorn with a stack of chips">
     <div>
       <h1><span>Poker Night</span><span>Poker Face</span></h1>
-      <p class="tag">Shuffle up and deal. The unicorn is watching.</p>
+      <p class="tag">Going all in? Tell the unicorn at <b>poker.hillion.co.uk/allin</b></p>
     </div>
     <blockquote class="quote">
       <p>&ldquo;When the fun stops, stop.&rdquo;</p>
@@ -428,6 +455,22 @@
   }
   checkForUpdate();
   setInterval(checkForUpdate, 60000);
+
+  // Phones on /allin announce an all in; the unicorn takes over the screen for a while.
+  let allinTimer;
+  function allIn(name) {
+    const overlay = document.getElementById("allin");
+    document.getElementById("allin-name").textContent = name + " is all in!";
+    overlay.classList.remove("on");
+    void overlay.offsetWidth;
+    overlay.classList.add("on");
+    clearTimeout(allinTimer);
+    allinTimer = setTimeout(() => overlay.classList.remove("on"), 8000);
+  }
+  if (location.hash === "#allin") addEventListener("load", () => allIn("Someone"));
+  try {
+    new EventSource("/events").addEventListener("allin", e => allIn(JSON.parse(e.data).name));
+  } catch (e) {}
 
   // Keep the TV awake: ask for a screen wake lock where the browser supports it,
   // and keep a muted video playing, which holds off the TV's own screen saver.
@@ -554,6 +597,7 @@
     tbody.appendChild(tr);
   });
 </script>
+<div class="allin" id="allin" aria-live="assertive"><img src="unicorn.svg" alt=""><h2 id="allin-name"></h2></div>
 <div class="parade" aria-hidden="true">
   <img src="dancers/meat.svg" alt=""><img src="dancers/bubbles.svg" alt=""><img src="dancers/lobster.svg" alt=""><img src="dancers/telephone.svg" alt="">
 </div>
