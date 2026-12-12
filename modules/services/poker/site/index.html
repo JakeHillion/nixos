@@ -125,6 +125,10 @@
   .chips .chip.white .val { border-color: rgba(0,0,0,.25); }
   /* The covers turn like records: 33⅓ RPM is one turn every 1.8 seconds. */
   .chips .chip::after { animation: record 1.8s linear infinite; }
+  .chip-wrap:nth-child(2) .chip::after { animation-delay: -.35s; }
+  .chip-wrap:nth-child(3) .chip::after { animation-delay: -.7s; }
+  .chip-wrap:nth-child(4) .chip::after { animation-delay: -1.1s; }
+  .chip-wrap:nth-child(5) .chip::after { animation-delay: -1.45s; }
   @keyframes record { to { transform: rotate(360deg); } }
   .chips .chip.black .val { font-size: .7rem; }
 
