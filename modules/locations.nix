@@ -53,7 +53,6 @@ in
           mastodon = "";
           matrix = "boron.cx.${config.ogygia.domain}";
           mautrix_discord = "warlock.cx.${config.ogygia.domain}";
-          merge_bot = "iceman.cx.${config.ogygia.domain}";
           meshcore = "stinger.pop.${config.ogygia.domain}";
           mosquitto = "stinger.pop.${config.ogygia.domain}";
           nix-iris-push = [
