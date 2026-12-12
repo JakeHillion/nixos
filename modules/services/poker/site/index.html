@@ -186,6 +186,16 @@
   .psa li { color: var(--muted); padding-left: 14px; border-left: 3px solid #ffd400; }
   .psa li b { color: var(--ink); }
   .psa-foot { margin: 0; color: #ffd400; font-style: italic; text-align: right; }
+  .psa-big { display: flex; align-items: baseline; gap: 14px; }
+  .psa-big b {
+    font-size: 3rem; line-height: 1; color: #ffd400; white-space: nowrap;
+    text-shadow: 0 0 18px rgba(255, 212, 0, .45); animation: throb 1.6s ease-in-out infinite;
+  }
+  .psa-big span { color: var(--ink); }
+  @keyframes throb { 50% { transform: scale(1.05); } }
+  .ticker { overflow: hidden; white-space: nowrap; border-top: 1px solid rgba(255,212,0,.4); padding-top: 8px; color: #ffd400; }
+  .ticker span { display: inline-block; padding-left: 100%; animation: tick 40s linear -8s infinite; }
+  @keyframes tick { to { transform: translateX(-100%); } }
   @media (max-width: 640px) {
     .hide-sm { display: none; }
     .hands th, .hands td { padding: 8px 4px; }
@@ -279,8 +289,12 @@
     .psa-head { gap: 1vw; margin-top: .8vh; }
     .psa-badge { font-size: 1.8vh; padding: .5vh .8vw; }
     .psa h3 { font-size: 3vh; }
-    .psa li { font-size: 2.3vh; padding-left: 1vw; border-left-width: .4vh; line-height: 1.3; }
+    .psa li { font-size: 2.4vh; padding-left: 1vw; border-left-width: .4vh; line-height: 1.3; }
     .psa-foot { font-size: 2.2vh; }
+    .psa-big { gap: 1.2vw; }
+    .psa-big b { font-size: 7vh; }
+    .psa-big span { font-size: 2.5vh; line-height: 1.3; }
+    .ticker { font-size: 2.2vh; padding-top: 1vh; }
     footer { display: none; }
   }
 </style>
@@ -350,18 +364,12 @@
       <div class="psa" aria-live="polite">
         <div class="psa-head">
           <div class="psa-badge">Public Information</div>
-          <h3>A message from the Ministry of Stopping When the Fun Stops</h3>
+          <h3 id="psa-dept"></h3>
         </div>
-        <ul>
-          <li><b>£15 billion.</b> Roughly what gambling firms in Great Britain keep every year once the winnings are paid out. The industry calls it "gross gambling yield". You may know it as "your money".</li>
-          <li><b>6,000+ betting shops</b> still line Britain's high streets, thoughtfully placed where people can least afford them. Handy for when the pound shop shuts.</li>
-          <li><b>"When the fun stops, stop"</b> was written by the gambling industry's own trade body. In 2021 they swapped it for "Take time to think", which tested better. With them.</li>
-          <li><b>1,456&times;</b> more likely: your chance of a royal flush tonight compared with winning the Lotto jackpot (1 in 45,057,474). The Lotto has better adverts.</li>
-          <li><b>£100 a spin</b> was the limit on fixed-odds betting terminals until 2019. Now it's £2, so losing a hundred quid takes fifty times as long. Progress.</li>
-          <li><b>Shirt fronts are clean</b> in the Premier League from this season. The sleeves, the hoardings, the half-time ads and the ads between the ads are not.</li>
-          <li><b>2.7%:</b> the house edge on European roulette. Tonight's house edge: whoever's dealing.</li>
-        </ul>
-        <p class="psa-foot">The fun has not stopped. Please continue.</p>
+        <div class="psa-big"><b id="psa-num"></b><span id="psa-label"></span></div>
+        <ul id="psa-items"></ul>
+        <p class="psa-foot" id="psa-sign"></p>
+        <div class="ticker"><span>&#9733; Tonight's house edge: whoever's dealing &#9733; A free bet is never free &#9733; The unicorn does not endorse any bookmaker &#9733; Jonathan Watson was unavailable for comment &#9733; Please gamble responsibly, by which we mean with your mates' money &#9733; The odds are on the TV, which is more than most adverts manage &#9733;&nbsp;</span></div>
       </div>
     </section>
   </div>
@@ -433,14 +441,67 @@
   document.addEventListener("keydown", keepAwake);
   keepAwake();
 
-  // Hands for 45 seconds, then a word from the Ministry for 15.
+  // Hands for 45 seconds, then 15 seconds of public information, a different bulletin each time.
+  const bulletins = [
+    {
+      dept: "The Ministry of Stopping When the Fun Stops",
+      num: "£15bn",
+      label: "a year, kept by gambling firms in Great Britain once the winnings are paid out. They call it \"gross gambling yield\". You may know it as \"your money\".",
+      items: [
+        ["\"When the fun stops, stop\"", "was written in 2015 by the gambling industry's own trade body. Marking your own homework, but with more adverts."],
+        ["A 2022 study", "found the slogan made no measurable difference to how much people bet. Jonathan Watson's version is under peer review."],
+        ["In 2021", "it was replaced by \"Take time to think\", which tested better. With them."],
+        ["\"High Stakes\"", "was the actual title of the government's 2023 gambling white paper. Nobody said who was holding the cards."],
+      ],
+      sign: "The fun has not stopped. Please continue.",
+    },
+    {
+      dept: "The Department for Odds & Ends",
+      num: "866,000 years",
+      label: "of buying a Lotto ticket every week before you'd expect to win the jackpot (1 in 45,057,474). Start now and you're due in about 868,000 AD.",
+      items: [
+        ["1,456×", "likelier: a royal flush tonight compared with that jackpot. And nobody makes you queue at a newsagent."],
+        ["27p", "is what £10 on red at European roulette loses on average, every single spin. A hundred spins is a takeaway, gone."],
+        ["£100 a spin", "was allowed on fixed-odds betting terminals until 2019. Now it's £2, so losing a ton takes fifty spins. Progress."],
+        ["£5 a spin", "became the cap on online slots in 2025, and £2 for 18 to 24 year olds. Before that there was no limit at all."],
+      ],
+      sign: "The maths has not stopped. Please continue.",
+    },
+    {
+      dept: "The Office for High Street Regeneration",
+      num: "6,000+",
+      label: "betting shops still on Britain's high streets, thoughtfully placed where people can least afford them.",
+      items: [
+        ["Handy", "for when the bank, the post office and the pound shop have all closed."],
+        ["Shirt fronts", "in the Premier League are gambling-free from this season. The sleeves, hoardings, half-time ads and the ads between the ads are not."],
+        ["Win too often", "and many bookmakers will limit your account. The house always wins, and when it doesn't, it changes the rules."],
+        ["Since 2025", "the industry has had to pay a statutory levy for research and treatment, rather than donating whatever it felt like."],
+      ],
+      sign: "The adverts have not stopped. Please continue.",
+    },
+  ];
+  let bulletin = 0;
+  function showBulletin() {
+    const b = bulletins[bulletin++ % bulletins.length];
+    document.getElementById("psa-dept").textContent = "A message from " + b.dept;
+    document.getElementById("psa-num").textContent = b.num;
+    document.getElementById("psa-label").textContent = b.label;
+    document.getElementById("psa-items").innerHTML = b.items.map(([head, rest]) => "<li><b>" + head + "</b> " + rest + "</li>").join("");
+    document.getElementById("psa-sign").textContent = b.sign;
+  }
   const handsPanel = document.querySelector(".wide");
   function psaCycle() {
+    showBulletin();
     handsPanel.classList.add("show-psa");
     setTimeout(() => handsPanel.classList.remove("show-psa"), 15000);
   }
   setTimeout(() => { psaCycle(); setInterval(psaCycle, 60000); }, 45000);
-  if (location.hash === "#psa") handsPanel.classList.add("show-psa");
+  const preview = location.hash.match(/^#psa(\d?)$/);
+  if (preview) {
+    bulletin = Number(preview[1] || 0);
+    showBulletin();
+    handsPanel.classList.add("show-psa");
+  }
 
   // TV remotes send arrow keys.
   document.addEventListener("keydown", e => {
