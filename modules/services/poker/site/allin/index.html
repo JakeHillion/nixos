@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>All In</title>
+<link rel="icon" href="../unicorn.svg">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+    padding: 16px; color: #fdf8ef; background: radial-gradient(circle at 50% 30%, #3b1466, #120a22 70%);
+    font: 18px/1.4 "Trebuchet MS", "Segoe UI", system-ui, sans-serif; text-align: center;
+  }
+  img { width: 96px; height: 96px; }
+  label { display: block; color: #d9cfe8; margin-bottom: 6px; }
+  input {
+    width: min(320px, 90vw); padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.08); color: inherit; font: inherit; text-align: center;
+  }
+  button {
+    width: min(260px, 64vw); aspect-ratio: 1; border-radius: 50%; border: 8px dashed rgba(255,255,255,.7);
+    background: radial-gradient(circle, #ff2d6f, #b0124a); color: #fff; font-family: inherit; font-weight: 900; font-size: 2.8rem; line-height: 1;
+    letter-spacing: .04em; box-shadow: 0 12px 40px rgba(255, 45, 111, .5); cursor: pointer;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  #out {
+    width: min(180px, 46vw); font-size: 1.9rem; border-color: rgba(255,255,255,.5);
+    background: radial-gradient(circle, #4a3a5e, #1e1530); box-shadow: 0 10px 30px rgba(0, 0, 0, .6);
+  }
+  button:active { transform: scale(.96); }
+  button:disabled { opacity: .6; }
+  #status { min-height: 1.4em; color: #ffd36b; }
+</style>
+</head>
+<body>
+  <img src="../unicorn.svg" alt="">
+  <div>
+    <label for="name">Your name</label>
+    <input id="name" maxlength="30" autocomplete="nickname" placeholder="Who are you?">
+  </div>
+  <button id="go">ALL IN</button>
+  <button id="out">I'M OUT</button>
+  <div id="status"></div>
+<script>
+  const name = document.getElementById("name");
+  const buttons = [document.getElementById("go"), document.getElementById("out")];
+  const status = document.getElementById("status");
+  try { name.value = localStorage.getItem("name") || ""; } catch (e) {}
+  name.addEventListener("input", () => { try { localStorage.setItem("name", name.value); } catch (e) {} });
+  async function send(path, done) {
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      const r = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.value }),
+      });
+      status.textContent = r.status === 202 ? done : "Someone just beat you to it. Hang on a second.";
+    } catch (e) {
+      status.textContent = "Couldn't reach the TV. Try again.";
+    }
+    setTimeout(() => buttons.forEach(b => { b.disabled = false; }), 3000);
+  }
+  buttons[0].addEventListener("click", () => send("/api/allin", "🦄 The unicorn has been summoned."));
+  buttons[1].addEventListener("click", () => send("/api/out", "💥 The unicorn has paid the price. Unlucky."));
+</script>
+</body>
+</html>
