@@ -1,0 +1,70 @@
+# merge-bot
+
+A polling merge queue for Gitea 28.4. Run with `--gitea-url URL --token-file PATH
+--state-dir DIR --cache-dir DIR [--repo owner/name ...] [--poll-interval SECS]`. The
+state directory holds each repository's queue and must persist; the cache directory
+holds the Git repositories the bot builds queue branches in, and can be lost. The interval defaults
+to 30 seconds. Without `--repo`, the bot checks for opted-in repositories it can
+push to at startup and every ten polls. Run at most one bot against each repository.
+
+Opt in on the default branch with `.gitea/merge-bot.toml`:
+
+```toml
+strategies = ["rebase", "squash"] # required, nonempty
+max_speculative = 5             # optional, positive, defaults to 5
+```
+
+The supported Gitea strategies are `merge`, `rebase`, `rebase-merge` and `squash`.
+Comment `@<bot-login> <strategy>` on a PR to queue it, or `@<bot-login> cancel`
+to remove it. A duplicate enqueue is refused; cancel first to change strategy.
+CI should test pushes to `merge-queue/*` and report statuses on those exact
+commits. The default branch advances only by a fast-forward to a tested commit.
+
+### Gitea setup and authorization
+
+Use a dedicated bot account with a token scoped to `write:repository`,
+`write:issue`, `read:user`, and `read:organization` (team lookups). Give it repo
+admin access for reading protections and collaborator permissions; it does not
+need to be an instance administrator. Enable manual merges, and configure the
+protection of the default branch so only the bot can push to it. The bot also
+needs to be able to mark PRs merged. Reserve `merge-queue/*` for the bot. Use
+HTTPS outside of local testing. Git receives credentials in `http.extraHeader`.
+
+Gitea's merge API cannot check whether an arbitrary commenter could merge a PR:
+`GET .../pulls/{n}/merge` only reports whether it merged, and the branch API's
+`user_can_merge` refers to the authenticated bot. The bot uses Gitea's effective
+protection rule, the comment author's API identity, the collaborator permission
+endpoint, and merge-whitelist usernames and team memberships. It requires an
+open, mergeable, non-draft PR on the default branch and a strategy enabled in
+both Gitea and the TOML. It checks these rules at enqueue and again before pushing
+main, including that the PR head and base still match what was queued.
+
+The bot counts at most one current official, non-stale, non-dismissed approval
+per reviewer. Gitea's `official` review flag determines reviewer eligibility,
+including the approval allowlist. It enforces blocking changes requested and
+outstanding official review requests when configured. It does not grant admin
+or bypass-list overrides, count stale approvals, or support signed-commit,
+protected-file, or code-owner constraints. Unknown protection fields fail closed.
+When outdated branches are blocked, the original PR must contain the default
+branch tip at enqueue. At landing the tested queue commit already contains the
+current tip, so the original PR's ancestry is not checked again.
+
+Each configured status context glob must match at least one status, and all
+latest matching statuses must pass. Without required contexts, the combined
+status must be `success` with at least one status. Authorization and the Git push
+are separate requests; restricting writes to the default branch to this bot is
+part of the deployment contract.
+
+### Git and recovery
+
+Rebase strategies require linear PR history. Replayed commits preserve their
+original author, message and `change-id` header, and lose invalidated signatures.
+A squash uses the PR poster as author and the oldest PR commit's `change-id`
+(or the oldest commit carrying one if earlier commits lack it); it has no such
+header if none of the PR commits do. Original commits in a merge keep their IDs;
+the merge commit itself gets none.
+
+Queue state and a bare Git repository live under `STATE_DIR/<owner>/<name>/`.
+State updates use atomic rename. If `queue.json` is missing, the bot restores
+the queue from its own acknowledgements and refreshes existing queue refs before
+using any CI results.
