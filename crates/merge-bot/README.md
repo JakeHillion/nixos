@@ -19,6 +19,8 @@ Comment `@<bot-login> <strategy>` on a PR to queue it, or `@<bot-login> cancel`
 to remove it. A duplicate enqueue is refused; cancel first to change strategy.
 CI should test pushes to `merge-queue/*` and report statuses on those exact
 commits. The default branch advances only by a fast-forward to a tested commit.
+Beside each `merge-queue/N` the bot keeps `refs/merge-queue/N/base` at the commit
+that branch is built on, so `base..merge-queue/N` is exactly what PR N adds.
 
 ### Gitea setup and authorization
 
@@ -29,7 +31,7 @@ need to be an instance administrator. Enable manual merges; the bot needs no
 other merge style, so disable them all to leave the queue as the only way to
 merge. Configure the protection of the default branch so only the bot can push
 to it. The bot also
-needs to be able to mark PRs merged. Reserve `merge-queue/*` for the bot. Use
+needs to be able to mark PRs merged. Reserve `merge-queue/*` and `refs/merge-queue/*` for the bot. Use
 HTTPS outside of local testing. Git receives credentials in `http.extraHeader`.
 
 Gitea's merge API cannot check whether an arbitrary commenter could merge a PR:
@@ -53,7 +55,9 @@ current tip, so the original PR's ancestry is not checked again.
 
 Each configured status context glob must match at least one status, and all
 latest matching statuses must pass. Without required contexts, the combined
-status must be `success` with at least one status. Authorization and the Git push
+status must be `success` with at least one status. A queue commit on which a
+required context has no status at all 12 hours after it was built leaves the
+queue, so a check that is never going to report cannot block it. Authorization and the Git push
 are separate requests; restricting writes to the default branch to this bot is
 part of the deployment contract.
 

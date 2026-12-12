@@ -3,6 +3,7 @@ use crate::gitea::Status;
 use globset::GlobMatcher;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Entry {
@@ -20,11 +21,16 @@ pub struct Entry {
 pub struct Built {
     pub parent: String,
     pub sha: String,
+    /// Unix time the queue commit was built, when its checks were first expected.
+    #[serde(default)]
+    pub at: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Check {
     Waiting,
+    /// No status matched these required contexts; empty when nothing reported at all.
+    Missing(Vec<String>),
     Passed,
     Failed(String),
 }
@@ -73,6 +79,7 @@ pub fn latest_statuses(statuses: &[Status]) -> BTreeMap<&str, &Status> {
 pub fn required_checks(patterns: &[GlobMatcher], statuses: &[Status]) -> Check {
     let latest = latest_statuses(statuses);
     let mut passed = true;
+    let mut missing = Vec::new();
     for pattern in patterns {
         let mut matched = false;
         for (context, status) in &latest {
@@ -86,12 +93,46 @@ pub fn required_checks(patterns: &[GlobMatcher], statuses: &[Status]) -> Check {
                 _ => passed = false,
             }
         }
+        if !matched {
+            missing.push(pattern.glob().glob().to_owned());
+        }
         passed &= matched;
     }
     if passed {
         Check::Passed
+    } else if !missing.is_empty() {
+        Check::Missing(missing)
     } else {
         Check::Waiting
+    }
+}
+
+pub const MISSING_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Fails a check whose required statuses have not appeared within [`MISSING_TIMEOUT`] of
+/// `built`, and otherwise treats missing statuses as still pending.
+pub fn expire(check: Check, built: u64, now: u64) -> Check {
+    match check {
+        Check::Missing(contexts) if now.saturating_sub(built) >= MISSING_TIMEOUT.as_secs() => {
+            let hours = MISSING_TIMEOUT.as_secs() / 3600;
+            Check::Failed(if contexts.is_empty() {
+                format!("no checks reported within {hours} hours")
+            } else {
+                let contexts: Vec<String> = contexts.iter().map(|c| format!("`{c}`")).collect();
+                format!(
+                    "required checks {} never reported within {hours} hours",
+                    contexts.join(", ")
+                )
+            })
+        }
+        Check::Missing(_) => Check::Waiting,
+        check => check,
     }
 }
 
@@ -135,7 +176,10 @@ mod tests {
             status(1, "ci/tests", "failure"),
             status(1, "unrelated", "error"),
         ];
-        assert_eq!(required_checks(&required, &statuses), Check::Waiting);
+        assert_eq!(
+            required_checks(&required, &statuses),
+            Check::Missing(vec!["review".into()])
+        );
         statuses.push(status(1, "review", "success"));
         assert_eq!(required_checks(&required, &statuses), Check::Passed);
         statuses.push(status(3, "ci/tests", "error"));
@@ -143,5 +187,22 @@ mod tests {
             required_checks(&required, &statuses),
             Check::Failed("required check `ci/tests` error (https://ci.example.test)".into())
         );
+    }
+
+    #[test]
+    fn missing_checks_fail_only_after_the_timeout() {
+        let limit = MISSING_TIMEOUT.as_secs();
+        let missing = || Check::Missing(vec!["ci/*".into()]);
+        assert_eq!(expire(missing(), 100, 100 + limit - 1), Check::Waiting);
+        assert_eq!(
+            expire(missing(), 100, 100 + limit),
+            Check::Failed("required checks `ci/*` never reported within 12 hours".into())
+        );
+        assert_eq!(
+            expire(Check::Missing(Vec::new()), 0, limit),
+            Check::Failed("no checks reported within 12 hours".into())
+        );
+        assert_eq!(expire(Check::Waiting, 0, limit), Check::Waiting);
+        assert_eq!(expire(Check::Passed, 0, limit), Check::Passed);
     }
 }

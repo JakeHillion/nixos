@@ -99,12 +99,21 @@ def queued(number, previous=None):
         sha = branch(f"merge-queue/{number}")
         return sha if sha != previous else None
 
-    return wait_for(current, f"queue branch {number} (previously {previous})")
+    sha = wait_for(current, f"queue branch {number} (previously {previous})")
+    base = refs(f"refs/merge-queue/{number}/base")[
+        f"refs/merge-queue/{number}/base"
+    ]
+    git("fetch", "--quiet", GIT_URL, sha)
+    git("merge-base", "--is-ancestor", base, sha)
+    assert base != sha, (number, base)
+    return sha
 
 
 def drained():
     wait_for(
-        lambda: not refs("refs/heads/merge-queue/*"), "queue refs deleted"
+        lambda: not refs("refs/heads/merge-queue/*")
+        and not refs("refs/merge-queue/*"),
+        "queue refs deleted",
     )
 
 

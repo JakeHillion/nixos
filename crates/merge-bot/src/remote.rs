@@ -5,6 +5,13 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Queue branches and the commits they are built on, by PR number.
+#[derive(Debug, Default)]
+pub struct Queue {
+    pub heads: BTreeMap<u64, String>,
+    pub bases: BTreeMap<u64, String>,
+}
+
 pub struct Remote {
     pub git: Git,
     url: String,
@@ -73,6 +80,7 @@ impl Remote {
                 &self.url,
                 &format!("+refs/heads/{branch}:refs/remotes/merge-bot/main"),
                 "+refs/heads/merge-queue/*:refs/remotes/merge-bot/queue/*",
+                "+refs/merge-queue/*:refs/remotes/merge-bot/queue-base/*",
                 "+refs/pull/*/head:refs/remotes/merge-bot/pulls/*",
             ],
         )?;
@@ -83,15 +91,21 @@ impl Remote {
         ])
     }
 
-    pub fn queue_refs(&self) -> Result<BTreeMap<u64, String>> {
-        let refs = self.git.text(&[
-            "for-each-ref",
-            "--format=%(refname:lstrip=4) %(objectname)",
-            "refs/remotes/merge-bot/queue/",
-        ])?;
+    pub fn queue_refs(&self) -> Result<Queue> {
+        Ok(Queue {
+            heads: self.numbered_refs("refs/remotes/merge-bot/queue/", "")?,
+            bases: self.numbered_refs("refs/remotes/merge-bot/queue-base/", "/base")?,
+        })
+    }
+
+    fn numbered_refs(&self, prefix: &str, suffix: &str) -> Result<BTreeMap<u64, String>> {
+        let refs = self
+            .git
+            .text(&["for-each-ref", "--format=%(refname) %(objectname)", prefix])?;
         refs.lines()
             .filter_map(|line| {
                 let (name, sha) = line.split_once(' ')?;
+                let name = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
                 let number = name.parse::<u64>().ok()?;
                 if number.to_string() != name {
                     return None;
@@ -101,27 +115,31 @@ impl Remote {
             .collect()
     }
 
-    pub fn sync_queue(
-        &self,
-        old: &BTreeMap<u64, String>,
-        new: &BTreeMap<u64, String>,
-    ) -> Result<bool> {
+    /// Moves the queue branches, and the `refs/merge-queue/N/base` ref naming the commit
+    /// each is built on, from `old` to `new` in one atomic push.
+    pub fn sync_queue(&self, old: &Queue, new: &Queue) -> Result<bool> {
         let mut leases = Vec::new();
         let mut refspecs = Vec::new();
-        for number in old
-            .keys()
-            .chain(new.keys().filter(|n| !old.contains_key(n)))
-        {
-            let before = old.get(number);
-            let after = new.get(number);
-            if before == after {
-                continue;
+        let refs = [
+            (&old.heads, &new.heads, "refs/heads/merge-queue/", ""),
+            (&old.bases, &new.bases, "refs/merge-queue/", "/base"),
+        ];
+        for (old, new, prefix, suffix) in refs {
+            for number in old
+                .keys()
+                .chain(new.keys().filter(|n| !old.contains_key(n)))
+            {
+                let before = old.get(number);
+                let after = new.get(number);
+                if before == after {
+                    continue;
+                }
+                let r = format!("{prefix}{number}{suffix}");
+                let before = before.map_or("", String::as_str);
+                let after = after.map_or("", String::as_str);
+                leases.push(format!("--force-with-lease={r}:{before}"));
+                refspecs.push(format!("{after}:{r}"));
             }
-            let r = format!("refs/heads/merge-queue/{number}");
-            let before = before.map_or("", String::as_str);
-            let after = after.map_or("", String::as_str);
-            leases.push(format!("--force-with-lease={r}:{before}"));
-            refspecs.push(format!("{after}:{r}"));
         }
         if refspecs.is_empty() {
             return Ok(false);

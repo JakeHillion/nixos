@@ -2,7 +2,7 @@ use crate::engine::{Applied, Pull, Strategy};
 use crate::gitea::{Api, CombinedStatus, Comment, PullRequest, Repo, RepoName, Status, User};
 use crate::policy::{self, Config, Rules};
 use crate::queue::{self, Action, Built, Check, Entry};
-use crate::remote::{Remote, email};
+use crate::remote::{Queue, Remote, email};
 use crate::state::{Ack, Notice, Pending, State};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
@@ -355,7 +355,7 @@ impl Poll<'_> {
             i += 1;
         }
         if self.state.entries.is_empty() {
-            self.remote.sync_queue(&old, &BTreeMap::new())?;
+            self.remote.sync_queue(&old, &Queue::default())?;
             return self.save();
         }
         let config = match policy::config(self.api(), self.name, base).await {
@@ -372,18 +372,22 @@ impl Poll<'_> {
         };
         let mut i = 0;
         let mut tip = base.to_owned();
-        let mut new = BTreeMap::new();
+        let mut new = Queue::default();
         while i < self.state.entries.len().min(config.max_speculative) {
             let entry = &self.state.entries[i];
+            let parent = tip.clone();
             if let Err(error) = policy::check_strategy(&config, repo, entry.strategy) {
                 self.eject(i, &error.to_string(), true).await?;
                 continue;
             }
             if let Some(built) = &entry.built
                 && built.parent == tip
-                && old.get(&entry.number) == Some(&built.sha)
+                && old.heads.get(&entry.number) == Some(&built.sha)
             {
                 tip.clone_from(&built.sha);
+                if let Some(built) = &mut self.state.entries[i].built {
+                    built.at.get_or_insert_with(queue::now);
+                }
             } else {
                 let pr = &pulls[&entry.number];
                 let email = email(&pr.user);
@@ -407,6 +411,7 @@ impl Poll<'_> {
                         self.state.entries[i].built = Some(Built {
                             parent: tip,
                             sha: sha.clone(),
+                            at: Some(queue::now()),
                         });
                         tip = sha;
                     }
@@ -416,7 +421,9 @@ impl Poll<'_> {
                     }
                 }
             }
-            new.insert(self.state.entries[i].number, tip.clone());
+            let number = self.state.entries[i].number;
+            new.bases.insert(number, parent);
+            new.heads.insert(number, tip.clone());
             i += 1;
         }
         for entry in &mut self.state.entries[i..] {
@@ -424,7 +431,7 @@ impl Poll<'_> {
         }
         self.save()?;
         if self.remote.sync_queue(&old, &new)? {
-            tracing::info!(repo = %self.name, branches = ?new, "published queue branches");
+            tracing::info!(repo = %self.name, branches = ?new.heads, bases = ?new.bases, "published queue branches");
             return Ok(());
         }
         let rules = match Rules::load(self.api(), self.name, &repo.default_branch).await {
@@ -439,9 +446,12 @@ impl Poll<'_> {
                 return Ok(());
             }
         };
+        let now = queue::now();
         let mut checks = Vec::new();
         for entry in &self.state.entries[..i] {
-            checks.push(self.checks(&rules, &new[&entry.number]).await?);
+            let built = entry.built.as_ref().and_then(|b| b.at).unwrap_or(now);
+            let check = self.checks(&rules, &new.heads[&entry.number]).await?;
+            checks.push(queue::expire(check, built, now));
         }
         match queue::decide(&checks) {
             Action::Wait => Ok(()),
@@ -468,6 +478,7 @@ impl Poll<'_> {
         );
         match combined.state.as_str() {
             "success" if combined.total_count > 0 => Ok(Check::Passed),
+            _ if combined.total_count == 0 => Ok(Check::Missing(Vec::new())),
             "failure" | "error" => {
                 let statuses = statuses().await?;
                 let latest = queue::latest_statuses(&statuses);
@@ -495,7 +506,7 @@ impl Poll<'_> {
         let latest = self.repo().await?;
         if latest.default_branch != repo.default_branch
             || self.remote.fetch(&latest.default_branch)? != base
-            || self.remote.queue_refs()?.get(&entry.number) != Some(&sha)
+            || self.remote.queue_refs()?.heads.get(&entry.number) != Some(&sha)
         {
             return Ok(());
         }
@@ -539,7 +550,7 @@ impl Poll<'_> {
         .await;
         match recheck {
             Ok(Check::Passed) => {}
-            Ok(Check::Waiting) => return Ok(()),
+            Ok(Check::Waiting | Check::Missing(_)) => return Ok(()),
             Ok(Check::Failed(reason)) => return self.eject(0, &reason, pr.open()).await,
             Err(error) => {
                 return self
