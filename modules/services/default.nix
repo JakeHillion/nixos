@@ -41,6 +41,7 @@
     ./openthread-border-router.nix
     ./openwebui
     ./personal-agent
+    ./poker
     ./privatebin.nix
     ./radicale.nix
     ./renovate
