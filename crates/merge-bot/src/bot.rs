@@ -173,10 +173,19 @@ impl Poll<'_> {
         }
         let verb = words.next().unwrap_or_default();
         let (number, is_pr) = comment.item()?;
+        tracing::info!(
+            repo = %self.name,
+            pr = number,
+            comment = comment.id,
+            user = user.login,
+            command = verb,
+            "received command"
+        );
         let pr = match self.pull(number).await {
             Ok(Some(pr)) => pr,
             Ok(None) => return Ok(()),
             Err(error) if is_pr => {
+                tracing::info!(repo = %self.name, pr = number, comment = comment.id, error = %format!("{error:#}"), "refused command");
                 self.state.notice = Some(Notice::new(
                     number,
                     &Ack::Refuse {
@@ -209,12 +218,15 @@ impl Poll<'_> {
         };
         let (ack, text) = match result {
             Ok(reply) => reply,
-            Err(error) => (
-                Ack::Refuse {
-                    command: comment.id,
-                },
-                format!("Refused: {error:#}."),
-            ),
+            Err(error) => {
+                tracing::info!(repo = %self.name, pr = number, comment = comment.id, error = %format!("{error:#}"), "refused command");
+                (
+                    Ack::Refuse {
+                        command: comment.id,
+                    },
+                    format!("Refused: {error:#}."),
+                )
+            }
         };
         self.state.notice = Some(Notice::new(number, &ack, &text)?);
         Ok(())
@@ -229,6 +241,7 @@ impl Poll<'_> {
             .position(|e| e.number == number)
             .context("PR is not queued")?;
         self.state.entries.remove(index);
+        tracing::info!(repo = %self.name, pr = number, user = user.login, "cancelled PR");
         Ok((
             Ack::Remove {
                 key: command,
@@ -290,7 +303,7 @@ impl Poll<'_> {
 
     async fn eject(&mut self, index: usize, reason: &str, open: bool) -> Result<()> {
         let entry = self.state.entries.remove(index);
-        tracing::info!(repo = %self.name, pr = entry.number, "removed PR from queue");
+        tracing::info!(repo = %self.name, pr = entry.number, reason, "removed PR from queue");
         if open {
             self.state.notice = Some(Notice::new(
                 entry.number,
@@ -411,6 +424,7 @@ impl Poll<'_> {
         }
         self.save()?;
         if self.remote.sync_queue(&old, &new)? {
+            tracing::info!(repo = %self.name, branches = ?new, "published queue branches");
             return Ok(());
         }
         let rules = match Rules::load(self.api(), self.name, &repo.default_branch).await {

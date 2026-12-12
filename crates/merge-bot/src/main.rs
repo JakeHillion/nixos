@@ -98,11 +98,20 @@ async fn main() -> Result<()> {
     };
     let discover = args.repos.is_empty();
     let mut repos = args.repos;
+    if !discover {
+        log_repos(&repos);
+    }
     let mut n = 0;
     loop {
         if discover && n == 0 {
             match bot.discover().await {
-                Ok(found) => repos = found.into_iter().collect(),
+                Ok(found) => {
+                    let found: BTreeSet<_> = found.into_iter().collect();
+                    if found != repos || found.is_empty() {
+                        repos = found;
+                        log_repos(&repos);
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(error = %format!("{error:#}"), "repository discovery failed")
                 }
@@ -116,4 +125,9 @@ async fn main() -> Result<()> {
         n = (n + 1) % 10;
         tokio::time::sleep(args.interval).await;
     }
+}
+
+fn log_repos(repos: &BTreeSet<RepoName>) {
+    let repos: Vec<String> = repos.iter().map(ToString::to_string).collect();
+    tracing::info!(repos = repos.join(", "), "tracking repositories");
 }
