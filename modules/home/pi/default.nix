@@ -15,6 +15,10 @@ let
       path = pkgs.piPackages.loop;
     }
     {
+      name = "permissions";
+      path = pkgs.piPackages.permissions;
+    }
+    {
       name = "pi-web-access";
       path = "${piWebAccess}/lib/node_modules/pi-web-access";
     }

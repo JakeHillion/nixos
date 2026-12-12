@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from agent_policy import bash_denial, claude_hook, denial
+from agent_policy import bash_denial, claude_hook, denial, pi
 
 
 class Dirs(unittest.TestCase):
@@ -138,6 +138,40 @@ class ClaudeHookTest(Dirs):
 
     def test_unknown_tool_passes(self):
         self.assertIsNone(denial(None, {}, self.plain))
+
+
+class PiTest(Dirs):
+    def run_adapter(self, call):
+        stderr = io.StringIO()
+        code = pi(io.StringIO(json.dumps(call)), stderr)
+        return code, stderr.getvalue()
+
+    def test_deny_exits_2_with_reason(self):
+        code, stderr = self.run_adapter(
+            {
+                "tool": "bash",
+                "input": {"command": "git commit"},
+                "cwd": self.jj,
+            }
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("jj commit", stderr)
+
+    def test_pass_prints_nothing(self):
+        self.assertEqual(
+            self.run_adapter(
+                {"tool": "bash", "input": {"command": "ls"}, "cwd": self.plain}
+            ),
+            (0, ""),
+        )
+
+    def test_other_tools_pass(self):
+        self.assertEqual(
+            self.run_adapter(
+                {"tool": "edit", "input": {"path": "x"}, "cwd": self.plain}
+            ),
+            (0, ""),
+        )
 
 
 if __name__ == "__main__":
