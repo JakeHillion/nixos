@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poker Face Deck</title>
+<link rel="icon" href="unicorn.svg">
+<style>
+  :root { --ink: #fdf8ef; --muted: #d9cfe8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh; color: var(--ink); background: #120a22;
+    font: 16px/1.3 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+  .sky {
+    position: fixed; inset: 0; z-index: -1; display: grid;
+    grid-template-columns: repeat(4, 1fr); grid-auto-rows: 25vw; overflow: hidden;
+  }
+  .sky img { width: 100%; height: 100%; object-fit: cover; }
+  .sky::after { content: ""; position: fixed; inset: 0; background: rgba(18, 10, 34, .82); }
+
+  main { padding: 2vh 1.5vw; }
+  header { display: flex; align-items: center; gap: 1.5vw; margin-bottom: 2vh; flex-wrap: wrap; }
+  header img { width: 8vh; height: 8vh; }
+  h1 {
+    margin: 0; font-size: 6vh; line-height: 1.2; letter-spacing: .04em;
+    background: linear-gradient(90deg, #ff5f9e, #ffd36b, #6bffb8, #6bc7ff, #c56bff);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .eras { display: flex; gap: 2vw; flex-wrap: wrap; color: var(--muted); font-size: 2vh; margin-left: auto; }
+  .eras b { color: var(--ink); }
+
+  .deck { display: grid; grid-template-columns: repeat(13, 1fr); gap: .8vw; }
+  @media (max-width: 900px) { .deck { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; } }
+  .credit { color: var(--muted); font-size: 1.4vh; margin: 1.5vh 0 0; }
+  .credit a { color: inherit; }
+
+  .card {
+    --a: #fff; --b: #ddd; --fg: #111;
+    position: relative; aspect-ratio: 5 / 7; border-radius: 6%/4.3%; overflow: hidden;
+    background: linear-gradient(160deg, var(--a), var(--b)); color: var(--fg);
+    box-shadow: 0 .4vw 1.2vw rgba(0,0,0,.55), inset 0 0 0 .25vw rgba(255,255,255,.35);
+    container-type: inline-size;
+  }
+  .card::before {
+    content: ""; position: absolute; inset: 6%; border-radius: 4%;
+    border: .5cqw solid currentColor; opacity: .25;
+  }
+  .corner { position: absolute; text-align: center; font-weight: 800; line-height: 1; font-size: 13cqw; }
+  .corner span { display: block; font-size: 11cqw; }
+  .tl { top: 5%; left: 6%; }
+  .br { bottom: 5%; right: 6%; transform: rotate(180deg); }
+  .icon { position: absolute; left: 30%; width: 40%; top: 20%; aspect-ratio: 1; filter: drop-shadow(0 1cqw 2cqw rgba(0,0,0,.35)); }
+  .icon img { display: block; width: 100%; height: 100%; }
+  .court .icon::after {
+    content: ""; position: absolute; left: 25%; width: 50%; top: -48%; aspect-ratio: 1;
+    background: url(icons/1f451.svg) center / contain no-repeat;
+  }
+  .pip { position: absolute; left: 0; right: 0; top: 52%; text-align: center; font-size: 12cqw; opacity: .7; }
+  .song {
+    position: absolute; left: 17%; right: 17%; bottom: 19%; text-align: center;
+    font-weight: 800; font-size: 8.5cqw; line-height: 1.1; text-transform: uppercase; letter-spacing: .02em;
+  }
+
+  /* Each suit is an era. */
+  .fame    { --a: #f2f2f2; --b: #a9b0bb; --fg: #16161a; }
+  .monster { --a: #1c1c1c; --b: #3a2c0f; --fg: #f3c64b; }
+  .btw     { --a: #fbe3e8; --b: #c9184a; --fg: #3a0410; }
+  .chroma  { --a: #ff9ad5; --b: #7b2fff; --fg: #fff; }
+  .red .corner, .red .pip { color: #d62839; }
+  .chroma.red .corner, .chroma.red .pip { color: #fff; }
+</style>
+</head>
+<body>
+<div class="sky" aria-hidden="true">
+  <img src="albums/the-fame.png" alt=""><img src="albums/fame-monster.png" alt=""><img src="albums/born-this-way.png" alt=""><img src="albums/chromatica.png" alt="">
+  <img src="albums/chromatica.png" alt=""><img src="albums/born-this-way.png" alt=""><img src="albums/fame-monster.png" alt=""><img src="albums/the-fame.png" alt="">
+  <img src="albums/born-this-way.png" alt=""><img src="albums/the-fame.png" alt=""><img src="albums/chromatica.png" alt=""><img src="albums/fame-monster.png" alt="">
+</div>
+<main>
+  <header>
+    <img src="unicorn.svg" alt="">
+    <h1>The Poker Face Deck</h1>
+    <div class="eras"><span><b>♠</b> The Fame</span><span><b>♣</b> The Fame Monster &amp; ARTPOP</span><span><b>♥</b> Born This Way</span><span><b>♦</b> Chromatica</span></div>
+  </header>
+  <div class="deck" id="deck"></div>
+  <p class="credit">Icons: <a href="https://github.com/jdecked/twemoji">Twemoji</a>, CC-BY 4.0.</p>
+</main>
+<script src="deck.js"></script>
+<script>
+  const deck = document.getElementById("deck");
+  for (const c of Object.values(gagaCard)) {
+    const card = document.createElement("div");
+    card.className = "card " + c.era + (c.red ? " red" : "") + (["K", "Q", "J"].includes(c.rank) ? " court" : "");
+    card.dataset.card = c.code;
+    card.innerHTML =
+      '<div class="corner tl">' + c.rank + "<span>" + c.suit + "</span></div>" +
+      '<div class="icon"><img src="' + c.icon + '" alt=""></div>' +
+      '<div class="pip">' + c.suit + "</div>" +
+      '<div class="song">' + c.song + "</div>" +
+      '<div class="corner br">' + c.rank + "<span>" + c.suit + "</span></div>";
+    deck.appendChild(card);
+  }
+</script>
+</body>
+</html>
