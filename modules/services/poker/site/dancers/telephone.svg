@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300">
+  <g stroke="#211729" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+    <!-- A little stage sparkle, without a stage. -->
+    <path fill="#ffd65f" d="M39 167q1 8 8 9-7 2-8 9-2-7-8-9 6-1 8-9ZM176 93q1 6 7 8-6 1-7 7-1-6-7-7 6-2 7-8Z"/>
+    <path fill="none" stroke="#d82855" stroke-width="2.5" d="M165 185q11-3 18-12m-10 18q7-2 12-7M19 116l-5-6m9 1-2-7"/>
+
+    <!-- Platinum waves and the two legs. -->
+    <path fill="#fff3cd" d="M103 72C82 66 67 81 68 100c1 18-13 25-25 20 6 12 18 13 27 8-5 9-13 14-23 13 12 14 34 10 44-4 8 3 19-5 22-17l5-31Z"/>
+    <path fill="none" stroke="#c89269" stroke-width="1.9" d="M79 93c-2 20-7 28-18 33m28-20c-4 19-13 31-24 35"/>
+    <path fill="#ffc6a3" d="M87 172q1 15-2 27l-3 23 17 4 8-26q4-11 7-24Z"/>
+    <path fill="#ffc6a3" d="M105 170q10 5 21 4l18-13 10 13q-9 10-18 17c-8 5-19 2-32-1Z"/>
+    <path fill="#f08d89" stroke="none" d="M109 183q13 7 27 1l14-12 2 3-16 14q-12 7-27-1Z"/>
+
+    <!-- The flying boot: the arch is open all the way to the toe block. -->
+    <g transform="translate(148 168) rotate(-120) scale(-.94 .94)">
+      <path fill="#302238" d="M-11 0Q0 4 11 0L8 22q0 4 7 7 7 2 7 8v10H6V35q-1-4-5-5-6-2-11 3l-3-5q5-7 2-28Z"/>
+      <path fill="#72526f" d="M6 37q8 2 16 0v10H6Z"/>
+      <path fill="none" stroke="#ee90b3" stroke-width="2" d="M3 10 1 23q1 5 7 7l6 2"/>
+      <path fill="#513951" d="M-12-2Q0 2 12-2l-1 9Q0 10-11 7Z"/>
+      <path fill="#ffe0a0" stroke-width="1.2" d="m-8 2 2 2-2 2-2-2ZM0 3l2 2-2 2-2-2Zm8-1 2 2-2 2-2-2Z"/>
+    </g>
+    <path fill="#302238" d="M81 211q11 5 24 4l-6 29q-2 7 5 10l11 5q7 3 7 10v12H94v-14q0-7-6-8-6-1-12 5l-6-5q8-9 9-19Z"/>
+    <path fill="#72526f" d="M94 269q15 3 28 0v12H94Z"/>
+    <path fill="none" stroke="#ee90b3" stroke-width="2" d="m91 226-3 20q-1 5 4 8l12 6m-4 15h16"/>
+    <path fill="#513951" d="M80 210q13 5 26 4l-2 10q-13 1-25-4Z"/>
+    <path fill="#ffe0a0" stroke-width="1.2" d="m84 215 2 2-2 2-2-2Zm8 2 2 2-2 2-2-2Zm8 0 2 2-2 2-2-2Z"/>
+
+    <!-- Both arms are up, one wrist flicking out. -->
+    <path fill="#ffc6a3" d="M93 126q-6-4-15-1l-20 5q-8-8-16-24l-11 5q5 17 18 31 4 5 11 4l30-5Z"/>
+    <path fill="#ffc6a3" d="M111 126q0-7 9-12l20-12q9-10 15-25l11 5q-4 19-14 31l-25 19q-11 6-16-6Z"/>
+    <path fill="#3b2a41" d="M32 114q-4-6-5-11l-7-6q-3-3-1-5 2-2 8 2l-7-12q-2-4 1-5 2-1 4 2l7 9-2-11q0-4 3-4 2 0 3 4l4 16 4-5q4-2 4 2l-5 10 3 7Z"/>
+    <path fill="#3b2a41" d="m152 80 4-11q-3-5-3-10 0-4 3-3l5 7 5-15q1-3 4-2 2 1 1 5l-2 10 7-8q2-2 4-1 2 2-1 5l-6 9q5-3 7-1 2 3-3 6l-8 5-3 10Z"/>
+    <path fill="#ffe0a0" stroke-width="1.4" d="m32 105 4-1 1 4-4 1Zm7-4 4-1 1 4-4 1Zm117-25 4 1-1 4-4-1Zm8 3 4 1-1 4-4-1Z"/>
+
+    <!-- Profile, then the studded leather stage costume. -->
+    <path fill="#ffc6a3" d="M98 83q12-4 21 4l4 10 9 7q1 2-3 3l-5 1 2 4-4 2q-1 7-9 6l-1 8 9 5-13 14-17-15 7-12 1-10q-10 0-11-10-1-6 5-5Z"/>
+    <path fill="#302238" d="M94 124q6 6 13 8l10-12 7 2q-2 7 1 12 6 10-3 15l-8 8q-3 4 1 10l11 6-8 16q-9 7-19 1l-15-3q-4-13 6-24 3-5 0-11l-7-13Z"/>
+    <path fill="#72526f" d="M85 137q8 1 12 6l8 9-10 10q2-8-5-14Z"/>
+    <path fill="none" stroke="#bb789f" stroke-width="1.8" d="M109 142q8-6 13-3m-13 15q-5 5-5 10m-2 12q3 6 0 12m14-10 4-3"/>
+    <path fill="#15101d" d="M90 160q10 6 24 2l3 8q-16 6-31-1Z"/>
+    <path fill="#ffd36c" stroke-width="1.6" d="m99 165 7 1-1 7-7-1Z"/>
+    <path fill="#ffe0a0" stroke-width="1.05" d="m92 129 2 3-2 2-2-2Zm5 5 2 3-2 2-2-2Zm6 5 2 2-2 3-2-3Zm12-9 2-3 2 2-2 3Zm-4 5 2-2 2 2-2 2Zm-21 40 2 2-2 2-2-2Zm6 3 2 2-2 2-2-2Zm15 3 2 2-2 2-2-2Z"/>
+
+    <!-- Side swept bangs, a cat eye, lipstick and a big earring. -->
+    <path fill="#fff3cd" d="M76 93q1-15 17-19 18-5 28 10-9 8-25 9-3 11-12 16 4-7 2-12-4 5-12 6Z"/>
+    <path fill="none" stroke="#c89269" stroke-width="1.7" d="M110 82q-9 6-24 7m12-9q-9 1-14 6"/>
+    <path fill="#ef79a1" stroke="none" d="M109 106q1-3 6-3 3 0 3 2-3 4-8 3Z"/>
+    <path fill="none" stroke-width="1.8" d="M110 94q4-4 9-2m-8 6q4 3 9-1l2-1"/>
+    <path fill="#d62551" stroke-width="1.3" d="M117 111q4-3 8-1l1 2-4 2q-3-1-5-3Z"/>
+    <path fill="#ffd65f" stroke-width="1.8" d="M95 104l5 8-5 9-5-9Z"/>
+    <path fill="none" stroke="#fff2c3" stroke-width="1.5" d="m95 109 2 3-2 4"/>
+
+    <!-- A tilted stack of two red rotary telephones. -->
+    <g transform="rotate(9 96 62)">
+      <path fill="#43283b" d="M65 73q27 8 65-2l-1 7q-28 12-62 2Z"/>
+      <path fill="#d92743" d="M65 72q2-5 9-9l8-13h30l11 12q6 3 7 9-25 12-65 5Z"/>
+      <path fill="#f75b61" stroke="none" d="m78 65 7-11 9-1-4 12-14 6Z"/>
+      <ellipse fill="#80233b" cx="107" cy="65" rx="14" ry="9.5"/>
+      <ellipse fill="#fff0d0" stroke-width="1.4" cx="107" cy="64" rx="11" ry="7"/>
+      <path fill="none" stroke="#80233b" stroke-width="2.5" d="M100 63h0m4-3h0m6 0h0m4 3h0m-2 4h0m-6 1h0m-5-2h0"/>
+      <path fill="#d92743" stroke="none" d="M105 63h5v3h-5Z"/>
+      <path fill="#f13e50" d="M59 45q1-5 7-7 27-10 60-3 9 2 13 8l2 7q1 4-4 5l-11 1q-4 0-5-4l-1-6q-22-4-41 3l1 6q1 4-3 5l-11 3q-5 1-6-3Z"/>
+      <path fill="none" stroke="#ff9c8e" stroke-width="2.1" d="M65 45q21-10 52-7m10 2q5 1 8 5"/>
+    </g>
+    <g transform="rotate(-14 89 33)">
+      <path fill="#b91e3a" d="M68 37l7-13 21-2 12 11q2 3-2 5l-33 5q-5 0-5-6Z"/>
+      <ellipse fill="#fff0d0" stroke-width="1.5" cx="93" cy="31.5" rx="7" ry="4.5"/>
+      <path fill="none" stroke="#b91e3a" stroke-width="1.9" d="M89 31h0m4-2h0m4 2h0m-4 3h0"/>
+      <path fill="#f13e50" d="M62 22q6-9 31-9 12-1 16 5l1 5-9 2-3-5q-11-2-24 4v5l-9 3Z"/>
+      <path fill="none" stroke="#ff9c8e" stroke-width="1.8" d="M68 22q10-6 25-6"/>
+    </g>
+    <path fill="none" stroke="#9c2649" stroke-width="2" d="M64 53c-11 2-3 16-9 17-5 2-6-7-2-6 5 1 4 13-1 14-5 0-5-7-1-6 3 1 3 7-1 11"/>
+  </g>
+</svg>
