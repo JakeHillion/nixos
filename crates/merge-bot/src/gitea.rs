@@ -173,10 +173,6 @@ pub struct Repo {
     pub archived: bool,
     pub mirror: bool,
     pub allow_manual_merge: bool,
-    pub allow_merge_commits: bool,
-    pub allow_rebase: bool,
-    pub allow_rebase_explicit: bool,
-    pub allow_squash_merge: bool,
     pub permissions: Permissions,
 }
 

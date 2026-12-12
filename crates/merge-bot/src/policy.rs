@@ -54,13 +54,6 @@ pub fn check_strategy(config: &Config, repo: &Repo, strategy: Strategy) -> Resul
         config.strategies.contains(&strategy),
         "strategy is disallowed by .gitea/merge-bot.toml"
     );
-    let allowed = match strategy {
-        Strategy::Merge => repo.allow_merge_commits,
-        Strategy::Rebase => repo.allow_rebase,
-        Strategy::RebaseMerge => repo.allow_rebase_explicit,
-        Strategy::Squash => repo.allow_squash_merge,
-    };
-    ensure!(allowed, "strategy is disabled in Gitea repository settings");
     ensure!(
         !repo.archived && !repo.mirror && repo.allow_manual_merge,
         "repository is archived, mirrored, or does not allow manual merges"

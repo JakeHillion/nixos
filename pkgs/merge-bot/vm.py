@@ -313,9 +313,10 @@ def setup():
         body={
             "allow_manual_merge": True,
             "autodetect_manual_merge": False,
-            "allow_rebase": True,
-            "allow_rebase_explicit": True,
-            "allow_squash_merge": True,
+            "allow_merge_commits": False,
+            "allow_rebase": False,
+            "allow_rebase_explicit": False,
+            "allow_squash_merge": False,
             "has_actions": False,
         },
     )

@@ -25,8 +25,10 @@ commits. The default branch advances only by a fast-forward to a tested commit.
 Use a dedicated bot account with a token scoped to `write:repository`,
 `write:issue`, `read:user`, and `read:organization` (team lookups). Give it repo
 admin access for reading protections and collaborator permissions; it does not
-need to be an instance administrator. Enable manual merges, and configure the
-protection of the default branch so only the bot can push to it. The bot also
+need to be an instance administrator. Enable manual merges; the bot needs no
+other merge style, so disable them all to leave the queue as the only way to
+merge. Configure the protection of the default branch so only the bot can push
+to it. The bot also
 needs to be able to mark PRs merged. Reserve `merge-queue/*` for the bot. Use
 HTTPS outside of local testing. Git receives credentials in `http.extraHeader`.
 
@@ -36,7 +38,7 @@ Gitea's merge API cannot check whether an arbitrary commenter could merge a PR:
 protection rule, the comment author's API identity, the collaborator permission
 endpoint, and merge-whitelist usernames and team memberships. It requires an
 open, mergeable, non-draft PR on the default branch and a strategy enabled in
-both Gitea and the TOML. It checks these rules at enqueue and again before pushing
+the TOML. It checks these rules at enqueue and again before pushing
 main, including that the PR head and base still match what was queued.
 
 The bot counts at most one current official, non-stale, non-dismissed approval
