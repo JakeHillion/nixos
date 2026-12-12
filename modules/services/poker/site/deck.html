@@ -87,44 +87,19 @@
   <div class="deck" id="deck"></div>
   <p class="credit">Icons: <a href="https://github.com/jdecked/twemoji">Twemoji</a>, CC-BY 4.0.</p>
 </main>
+<script src="deck.js"></script>
 <script>
-  const ranks = ["A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3", "2"];
-  // One song per card, in rank order from ace to two.
-  const suits = [
-    ["♠", "fame", [
-      ["Poker Face", "🃏"], ["The Fame", "🏆"], ["Paparazzi", "📸"], ["Just Dance", "🕺"], ["LoveGame", "💘"],
-      ["Starstruck", "⭐"], ["Beautiful, Dirty, Rich", "💸"], ["Money Honey", "🍯"], ["Boys Boys Boys", "😎"],
-      ["Eh, Eh", "🤷"], ["Paper Gangsta", "📄"], ["Brown Eyes", "👁️"], ["Summerboy", "☀️"]]],
-    ["♥", "btw", [
-      ["Born This Way", "🦄"], ["Judas", "🗡️"], ["Marry the Night", "💍"], ["The Edge of Glory", "🎷"], ["You and I", "🎹"],
-      ["Bloody Mary", "🍷"], ["Hair", "💇"], ["Americano", "☕"], ["Highway Unicorn", "🛣️"],
-      ["Bad Kids", "😈"], ["Electric Chapel", "⛪"], ["Government Hooker", "🏛️"], ["Scheiße", "💀"]]],
-    ["♣", "monster", [
-      ["Bad Romance", "💋"], ["Monster", "👹"], ["Alejandro", "🌹"], ["Telephone", "☎️"], ["Applause", "👏"],
-      ["Speechless", "🤐"], ["Dance in the Dark", "🌑"], ["So Happy I Could Die", "😵"], ["Teeth", "🦷"],
-      ["Venus", "🪐"], ["G.U.Y.", "🪽"], ["Aura", "🔮"], ["Do What U Want", "🎤"]]],
-    ["♦", "chroma", [
-      ["Stupid Love", "💖"], ["Babylon", "🏯"], ["Alice", "🐇"], ["Rain on Me", "🌧️"], ["Free Woman", "🗽"],
-      ["911", "🚨"], ["Sour Candy", "🍬"], ["Fun Tonight", "🎉"], ["Enigma", "❓"],
-      ["Replay", "🔁"], ["Plastic Doll", "🎎"], ["Sine from Above", "🎶"], ["1000 Doves", "🕊️"]]],
-  ];
-  // Twemoji names each file after the emoji's code points, without variation selectors.
-  const iconFile = e => Array.from(e).map(c => c.codePointAt(0).toString(16)).filter(c => c !== "fe0f").join("-");
   const deck = document.getElementById("deck");
-  for (const [suit, era, songs] of suits) {
-    const red = suit === "♥" || suit === "♦";
-    songs.forEach(([song, icon], i) => {
-      const rank = ranks[i];
-      const card = document.createElement("div");
-      card.className = "card " + era + (red ? " red" : "") + (["K", "Q", "J"].includes(rank) ? " court" : "");
-      card.innerHTML =
-        '<div class="corner tl">' + rank + "<span>" + suit + "</span></div>" +
-        '<div class="icon"><img src="icons/' + iconFile(icon) + '.svg" alt=""></div>' +
-        '<div class="pip">' + suit + "</div>" +
-        '<div class="song">' + song + "</div>" +
-        '<div class="corner br">' + rank + "<span>" + suit + "</span></div>";
-      deck.appendChild(card);
-    });
+  for (const c of Object.values(gagaCard)) {
+    const card = document.createElement("div");
+    card.className = "card " + c.era + (c.red ? " red" : "") + (["K", "Q", "J"].includes(c.rank) ? " court" : "");
+    card.innerHTML =
+      '<div class="corner tl">' + c.rank + "<span>" + c.suit + "</span></div>" +
+      '<div class="icon"><img src="' + c.icon + '" alt=""></div>' +
+      '<div class="pip">' + c.suit + "</div>" +
+      '<div class="song">' + c.song + "</div>" +
+      '<div class="corner br">' + c.rank + "<span>" + c.suit + "</span></div>";
+    deck.appendChild(card);
   }
 </script>
 </body>
