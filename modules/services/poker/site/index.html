@@ -113,11 +113,16 @@
   .chip-name { color: var(--muted); font-size: .9rem; }
   .chip-name i { display: block; font-size: .75em; opacity: .8; }
   /* Imagine Dragons songs around the legend chips, in the chip's own colours. */
-  .chip .ring { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; color: rgba(255,255,255,.92); pointer-events: none; }
-  .chip.white .ring { color: #2c5fd6; }
-  .chip.black .ring { color: #ffd36b; }
-  .chip .ring text { font: 800 8px "Trebuchet MS", system-ui, sans-serif; letter-spacing: .5px; }
-  .chips .chip::after { font-size: 1.05rem; }
+  .chips .chip::after {
+    content: ""; inset: 11%; background: var(--art) center / cover; border: 6px solid var(--c);
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,.5);
+  }
+  .chips .chip .val {
+    position: absolute; z-index: 1; left: 50%; top: 50%; width: 46%; height: 46%; transform: translate(-50%, -50%);
+    border-radius: 50%; background: var(--c); color: var(--t); display: grid; place-items: center;
+    font-weight: 900; font-size: 1rem; border: 2px dashed rgba(255,255,255,.6); box-shadow: 0 2px 6px rgba(0,0,0,.5);
+  }
+  .chips .chip.white .val { border-color: rgba(0,0,0,.25); }
 
   /* Hands */
   .hands { width: 100%; border-collapse: collapse; }
@@ -240,8 +245,10 @@
     .chip { width: 10vh; height: 10vh; margin-bottom: .8vh; }
     .chip::after { inset: 1.6vh; font-size: 2.9vh; border-width: .3vh; }
     .chip-name { font-size: 2.2vh; }
-    .chips .chip { width: 10vh; height: 10vh; }
-    .chips .chip::after { inset: 1.6vh; font-size: 2.5vh; }
+
+    .chips .chip { width: 10.5vh; height: 10.5vh; }
+    .chips .chip::after { border-width: .7vh; }
+    .chips .chip .val { font-size: 2.3vh; border-width: .25vh; }
     .stack { margin-top: 1.2vh; max-width: 24vh; }
     .count { font-size: 2.2vh; margin-top: .8vh; }
     .chip.mini { width: 5vh; height: 5vh; margin-right: -.8vh; }
@@ -314,11 +321,11 @@
     <section class="panel p-chips">
       <h2>Chips</h2>
       <div class="chips">
-        <div class="chip-wrap"><div class="chip white" data-v="1" data-song="Believer"></div><div class="chip-name">White<i>Believer</i></div></div>
-        <div class="chip-wrap"><div class="chip red" data-v="5" data-song="Radioactive"></div><div class="chip-name">Red<i>Radioactive</i></div></div>
-        <div class="chip-wrap"><div class="chip green" data-v="10" data-song="Thunder"></div><div class="chip-name">Green<i>Thunder</i></div></div>
-        <div class="chip-wrap"><div class="chip blue" data-v="25" data-song="Demons"></div><div class="chip-name">Blue<i>Demons</i></div></div>
-        <div class="chip-wrap"><div class="chip black" data-v="100" data-song="Enemy"></div><div class="chip-name">Black<i>Enemy</i></div></div>
+        <div class="chip-wrap"><div class="chip white" style="--art: url(albums/evolve.jpg)"><span class="val">1</span></div><div class="chip-name">White<i>Believer</i></div></div>
+        <div class="chip-wrap"><div class="chip red" style="--art: url(albums/night-visions.jpg)"><span class="val">5</span></div><div class="chip-name">Red<i>Radioactive</i></div></div>
+        <div class="chip-wrap"><div class="chip green" style="--art: url(albums/origins.png)"><span class="val">10</span></div><div class="chip-name">Green<i>Natural</i></div></div>
+        <div class="chip-wrap"><div class="chip blue" style="--art: url(albums/smoke-mirrors.png)"><span class="val">25</span></div><div class="chip-name">Blue<i>I Bet My Life</i></div></div>
+        <div class="chip-wrap"><div class="chip black" style="--art: url(albums/night-visions.jpg)"><span class="val">100</span></div><div class="chip-name">Black<i>Demons</i></div></div>
       </div>
     </section>
 
@@ -372,17 +379,6 @@
     }
     return '<div class="stack">' + html + '</div><div class="count"><b>' + total + (total === 1 ? " chip" : " chips") + "</b><br>" + parts.join(" + ") + "</div>";
   }
-  // Write each legend chip's song twice around a circle just inside its centre disc.
-  document.querySelectorAll(".chips .chip").forEach((chip, i) => {
-    const song = chip.dataset.song.toUpperCase();
-    const id = "ring" + i;
-    chip.insertAdjacentHTML("beforeend",
-      '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true">' +
-      '<path id="' + id + '" d="M50,50 m-27,0 a27,27 0 1,1 54,0 a27,27 0 1,1 -54,0" fill="none"/>' +
-      '<text fill="currentColor"><textPath href="#' + id + '" textLength="168" lengthAdjust="spacing">' +
-      song + " ★ " + song + " ★</textPath></text></svg>");
-  });
-
   function showBlinds() {
     const [sb, bb] = levels[level];
     document.getElementById("sb").textContent = sb;
@@ -476,7 +472,7 @@
     const oddsText = oneIn < 10 ? "1 in " + oneIn.toFixed(1) : "1 in " + Math.round(oneIn).toLocaleString("en-GB");
     const cards = example.split(" ").map(code => {
       const c = gagaCard[code];
-      return '<span class="card ' + c.era + (c.red ? " r" : "") + '" title="' + c.song + '"><b>' + code + '</b><img src="' + c.icon + '" alt=""></span>';
+      return '<span class="card ' + c.era + (c.red ? " r" : "") + '" data-card="' + code + '"><b>' + code + '</b><img src="' + c.icon + '" alt=""></span>';
     }).join("");
     const tr = document.createElement("tr");
     tr.innerHTML =
