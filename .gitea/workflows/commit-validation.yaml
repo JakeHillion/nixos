@@ -2,6 +2,9 @@ name: commit-validation
 
 on:
   pull_request:
+  push:
+    branches:
+      - "merge-queue/**"
 
 jobs:
   validate-single-commit:
@@ -9,15 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 3
+          fetch-depth: 0
 
       - name: Validate single commit with Change-Id
         run: |
           set -euo pipefail
 
           # Get base and head refs
-          BASE="${{ github.event.pull_request.base.sha }}"
-          HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "${{ github.event_name }}" = push ]; then
+            # The merge bot keeps refs/merge-queue/N/base at the commit merge-queue/N is built on.
+            git fetch --quiet origin "refs/${{ github.ref_name }}/base"
+            BASE=$(git rev-parse FETCH_HEAD)
+            HEAD=$(git rev-parse HEAD)
+          else
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          fi
 
           echo "=== Commit Validation ==="
           echo "Base: $BASE"
