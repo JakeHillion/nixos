@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	createBashToolDefinition,
+	createEditToolDefinition,
+	createWriteToolDefinition,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import {
 	type Baseline,
 	type ProposedCall,
@@ -13,7 +19,7 @@ import {
 	readSession,
 	review,
 } from "./approver.ts";
-import { resolveToolPath } from "./provenance.ts";
+import { resolveToCwd } from "./provenance.ts";
 
 export const MODEL = "openai/gpt-6.2-sol:high";
 export const ROOT_FLAG = "permission-root-session";
@@ -87,7 +93,7 @@ function defaultDeps(): Deps {
 /** Whether a file tool's path resolves inside the working directory, following symlinks. */
 export function insideCwd(p: unknown, cwd: string): boolean {
 	if (typeof p !== "string") return false;
-	let existing = resolveToolPath(p, cwd);
+	let existing = resolveToCwd(p, cwd);
 	const rest: string[] = [];
 	while (!lstatSync(existing, { throwIfNoEntry: false })) {
 		rest.unshift(path.basename(existing));
@@ -129,6 +135,13 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 		type: "string",
 	});
 
+	// Pi checks a whole batch of calls before running any of them in parallel, so a call
+	// could be judged against a file a sibling call then changes. One sequential tool
+	// makes Pi check and run each call of its batch in turn.
+	for (const create of [createBashToolDefinition, createEditToolDefinition, createWriteToolDefinition]) {
+		pi.registerTool({ ...create(process.cwd()), executionMode: "sequential" });
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		const own = ctx.sessionManager.getBranch();
 		grants.clear();
@@ -138,12 +151,13 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 		const flag = pi.getFlag(ROOT_FLAG) as string | undefined;
 		const findBaseline = (branch: any[]) =>
 			branch.findLast((e) => e.type === "custom" && e.customType === BASELINE_ENTRY)?.data as Baseline | undefined;
-		if (flag) {
-			const root = readSession(flag);
-			rootFile = flag;
+		// A subagent whose root has no session file gets an empty flag, and with it no user authority.
+		if (flag !== undefined) {
+			const root = flag ? readSession(flag) : undefined;
+			rootFile = flag || undefined;
 			rootFromFlag = true;
-			rootId = root.id;
-			baseline = findBaseline(root.branch);
+			rootId = root?.id ?? "";
+			baseline = root && findBaseline(root.branch);
 		} else {
 			rootFile = ctx.sessionManager.getSessionFile();
 			rootId = ctx.sessionManager.getSessionId();
@@ -153,11 +167,11 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 				if (baseline) pi.appendEntry(BASELINE_ENTRY, baseline);
 			}
 		}
-		pi.events.emit(ROOT_EVENT, rootFile);
+		pi.events.emit(ROOT_EVENT, rootFile ?? "");
 	});
 
 	const userMessages = (ctx: ExtensionContext) =>
-		extractUserMessages(rootFromFlag ? readSession(rootFile!).branch : ctx.sessionManager.getBranch());
+		extractUserMessages(rootFromFlag ? (rootFile ? readSession(rootFile).branch : []) : ctx.sessionManager.getBranch());
 
 	async function decide(call: ProposedCall, ctx: ExtensionContext): Promise<Verdict> {
 		if (consecutiveDenials >= MAX_CONSECUTIVE_DENIALS || denials >= MAX_DENIALS) {
@@ -218,6 +232,10 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 				fail_closed: d!.failClosed,
 				latency_ms: v.review.ms,
 				approver_tool_calls: v.review.toolCalls.length,
+				input_tokens: v.review.usage.input,
+				output_tokens: v.review.usage.output,
+				cache_read_tokens: v.review.usage.cacheRead,
+				cache_write_tokens: v.review.usage.cacheWrite,
 			}),
 			model: MODEL,
 			policy_sha256: deps.policySha256,

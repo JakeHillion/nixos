@@ -37,7 +37,7 @@
 +	const args: string[] = dispatchDefaults.sessionDir
 +		? ["--mode", "json", "-p", "--session-dir", dispatchDefaults.sessionDir]
 +		: ["--mode", "json", "-p", "--no-session"];
-+	if (dispatchDefaults.rootSession) args.push(`--permission-root-session=${dispatchDefaults.rootSession}`);
++	args.push(`--permission-root-session=${dispatchDefaults.rootSession ?? ""}`);
  	const inheritsDispatchConfig = !agent.model;
  	const model = agent.model ?? dispatchDefaults.model;
  	if (model) args.push("--model", model);

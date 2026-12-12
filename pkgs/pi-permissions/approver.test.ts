@@ -87,49 +87,44 @@ test("fails closed on anything else", () => {
 });
 
 test("child command is read-only and carries the baseline", () => {
-	const args = approverArgs(
-		{ userMessages: ["hi"], call, sessionGrants: [] },
-		{
-			pi: "pi",
-			policy: "POLICY",
-			model: "openai/gpt-6.2-sol:high",
-			provenanceExtension: "/x/provenance.ts",
-			baseline: { repo: "/repo", commit: "abc" },
-		},
-	);
-	for (const flag of ["--no-session", "--no-extensions", "--no-skills", "-nc", "--no-mcp"]) assert.ok(args.includes(flag), flag);
+	const args = approverArgs({
+		pi: "pi",
+		policy: "POLICY",
+		model: "openai/gpt-6.2-sol:high",
+		provenanceExtension: "/x/provenance.ts",
+		baseline: { repo: "/repo", commit: "abc" },
+	});
+	for (const flag of ["--no-session", "--no-extensions", "--no-skills", "-nc", "--no-mcp", "--no-approve"]) assert.ok(args.includes(flag), flag);
 	assert.equal(args[args.indexOf("--tools") + 1], "read,grep,find,ls,provenance");
 	assert.equal(args[args.indexOf("-e") + 1], "/x/provenance.ts");
 	assert.ok(args.includes("--provenance-repo=/repo"));
 	assert.ok(args.includes("--provenance-baseline=abc"));
 	assert.equal(args[args.indexOf("--system-prompt") + 1], "POLICY");
-	assert.equal(args.at(-2), "--");
-	const none = approverArgs(
-		{ userMessages: [], call, sessionGrants: [] },
-		{ pi: "pi", policy: "", model: "m", provenanceExtension: "/x" },
-	);
+	assert.equal(args[args.indexOf("--append-system-prompt") + 1], "");
+	const none = approverArgs({ pi: "pi", policy: "", model: "m", provenanceExtension: "/x" });
 	assert.ok(!none.some((a) => a.startsWith("--provenance-")));
 });
 
-function fakePi(lines: object[], exit = 0): { bin: string; argsFile: string } {
+function fakePi(lines: object[], exit = 0): { bin: string; argsFile: string; stdinFile: string } {
 	const dir = tmp();
 	const bin = path.join(dir, "pi");
 	const argsFile = path.join(dir, "args");
+	const stdinFile = path.join(dir, "stdin");
 	const out = lines.map((l) => JSON.stringify(l)).join("\n");
-	writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsFile}\ncat <<'EOF'\n${out}\nEOF\nexit ${exit}\n`);
+	writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsFile}\ncat > ${stdinFile}\ncat <<'EOF'\n${out}\nEOF\nexit ${exit}\n`);
 	chmodSync(bin, 0o755);
-	return { bin, argsFile };
+	return { bin, argsFile, stdinFile };
 }
 
 const assistant = (text: string, stopReason = "stop") => ({
 	type: "message_end",
-	message: { role: "assistant", stopReason, content: [{ type: "text", text }], usage: { input: 10, output: 2, cacheRead: 5 } },
+	message: { role: "assistant", stopReason, content: [{ type: "text", text }], usage: { input: 10, output: 2, cacheRead: 5, cacheWrite: 1 } },
 });
 const verdict = '{"outcome":"deny","reason":"no","risk_level":"high","user_authorization":"unknown"}';
 const opts = (bin: string) => ({ pi: bin, policy: "P", model: "m", provenanceExtension: "/x/provenance.ts" });
 
 test("review returns the child's verdict with tool calls and usage", async () => {
-	const { bin, argsFile } = fakePi([
+	const { bin, argsFile, stdinFile } = fakePi([
 		{ type: "tool_execution_start", toolName: "provenance", args: { path: "x.sh" } },
 		assistant("thinking", "toolUse"),
 		assistant(verdict),
@@ -139,8 +134,9 @@ test("review returns the child's verdict with tool calls and usage", async () =>
 	assert.equal(r.decision.reason, "no");
 	assert.equal(r.decision.failClosed, undefined);
 	assert.deepEqual(r.toolCalls, [{ tool: "provenance", args: { path: "x.sh" } }]);
-	assert.deepEqual(r.usage, { input: 20, output: 4, cacheRead: 10 });
+	assert.deepEqual(r.usage, { input: 20, output: 4, cacheRead: 10, cacheWrite: 2 });
 	assert.ok(readFileSync(argsFile, "utf8").includes("--no-extensions"));
+	assert.match(readFileSync(stdinFile, "utf8"), /^Review this proposed tool call\./);
 });
 
 test("review fails closed on a bad exit, stop reason or output", async () => {

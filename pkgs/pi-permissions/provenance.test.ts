@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import registerProvenance, { provenance, resolveToolPath } from "./provenance.ts";
+import registerProvenance, { provenance } from "./provenance.ts";
 
 const jj = (repo: string, ...args: string[]) => execFileSync("jj", args, { cwd: repo, encoding: "utf8" });
 const opIds = (repo: string) => jj(repo, "--ignore-working-copy", "op", "log", "--no-graph", "-T", 'id ++ "\\n"');
@@ -61,7 +61,4 @@ test("the tool resolves paths from the cwd and reads its flags", async () => {
 	const r = await tool.execute("id", { path: "run.sh" }, undefined, undefined, { cwd: path.join(baseline.repo, "scripts") });
 	assert.equal(r.content[0].text, "modified since session start");
 
-	assert.equal(resolveToolPath("@~/x", "/cwd"), path.join(os.homedir(), "x"));
-	assert.equal(resolveToolPath("a/b", "/cwd"), "/cwd/a/b");
-	assert.equal(resolveToolPath("/abs", "/cwd"), "/abs");
 });

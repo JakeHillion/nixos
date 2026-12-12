@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -14,12 +13,10 @@ export type Provenance =
 	| "untracked"
 	| "no version control";
 
-/** Resolve a tool path the way Pi's file tools do: `@` prefix, `~` and the cwd. */
-export function resolveToolPath(p: string, cwd: string): string {
-	const s = p.startsWith("@") ? p.slice(1) : p;
-	const home = s === "~" || s.startsWith("~/") ? os.homedir() + s.slice(1) : s;
-	return path.resolve(cwd, home);
-}
+// Pi does not export the resolver its file tools use, so it is imported from Pi's own files.
+import { resolveToCwd } from "@piPathUtils@";
+
+export { resolveToCwd };
 
 async function onDisk(file: string): Promise<Buffer | undefined> {
 	try {
@@ -71,7 +68,7 @@ export default function (pi: ExtensionAPI) {
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const repo = pi.getFlag("provenance-repo") as string | undefined;
 			const commit = pi.getFlag("provenance-baseline") as string | undefined;
-			const file = resolveToolPath(params.path, ctx.cwd);
+			const file = resolveToCwd(params.path, ctx.cwd);
 			const answer = await provenance(file, repo && commit ? { repo, commit } : undefined, "@jj@");
 			return { content: [{ type: "text", text: answer }], details: undefined };
 		},

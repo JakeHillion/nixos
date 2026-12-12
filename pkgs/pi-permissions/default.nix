@@ -17,7 +17,8 @@ stdenvNoCC.mkDerivation {
       --replace-fail '@pi@' '${lib.getExe pi}' \
       --replace-fail '@out@' "$out"
     substituteInPlace provenance.ts \
-      --replace-fail '@jj@' '${lib.getExe unstable.jujutsu}'
+      --replace-fail '@jj@' '${lib.getExe unstable.jujutsu}' \
+      --replace-fail '@piPathUtils@' '${piModules}/dist/core/tools/path-utils.js'
   '';
 
   dontBuild = true;

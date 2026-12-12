@@ -45,7 +45,7 @@ export interface ReviewResult {
 	decision: Decision;
 	ms: number;
 	toolCalls: { tool: string; args: unknown }[];
-	usage: { input: number; output: number; cacheRead: number };
+	usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
 const OUTCOMES: readonly string[] = ["deny", "approve_once", "approve_session"];
@@ -130,7 +130,7 @@ export function parseFinalText(text: string | undefined): Decision {
 	return { outcome: v.outcome, reason: v.reason, risk_level: v.risk_level, user_authorization: v.user_authorization };
 }
 
-export function approverArgs(req: ReviewRequest, opts: ReviewOptions): string[] {
+export function approverArgs(opts: ReviewOptions): string[] {
 	const args = [
 		"--mode",
 		"json",
@@ -140,6 +140,10 @@ export function approverArgs(req: ReviewRequest, opts: ReviewOptions): string[] 
 		"--no-skills",
 		"-nc",
 		"--no-mcp",
+		"--no-approve",
+		// Without an explicit append prompt, Pi appends APPEND_SYSTEM.md files it finds.
+		"--append-system-prompt",
+		"",
 		"--tools",
 		"read,grep,find,ls,provenance",
 		"-e",
@@ -148,7 +152,7 @@ export function approverArgs(req: ReviewRequest, opts: ReviewOptions): string[] 
 	if (opts.baseline) {
 		args.push(`--provenance-repo=${opts.baseline.repo}`, `--provenance-baseline=${opts.baseline.commit}`);
 	}
-	args.push("--model", opts.model, "--system-prompt", opts.policy, "--", buildReviewRequest(req));
+	args.push("--model", opts.model, "--system-prompt", opts.policy);
 	return args;
 }
 
@@ -159,13 +163,17 @@ export function approverArgs(req: ReviewRequest, opts: ReviewOptions): string[] 
 export function review(req: ReviewRequest, opts: ReviewOptions): Promise<ReviewResult> {
 	const started = Date.now();
 	return new Promise((resolve) => {
-		const child = spawn(opts.pi, approverArgs(req, opts), {
+		const child = spawn(opts.pi, approverArgs(opts), {
 			cwd: req.call.cwd,
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: ["pipe", "pipe", "pipe"],
 			signal: opts.signal,
 		});
+		// The request can be larger than Linux allows for one argument. A child that exits
+		// without reading it is reported by the close handler.
+		child.stdin.on("error", () => {});
+		child.stdin.end(buildReviewRequest(req));
 		const toolCalls: ReviewResult["toolCalls"] = [];
-		const usage = { input: 0, output: 0, cacheRead: 0 };
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 		let last: any;
 		let buf = "";
 		let stderr = "";
@@ -188,6 +196,7 @@ export function review(req: ReviewRequest, opts: ReviewOptions): Promise<ReviewR
 					usage.input += ev.message.usage?.input ?? 0;
 					usage.output += ev.message.usage?.output ?? 0;
 					usage.cacheRead += ev.message.usage?.cacheRead ?? 0;
+					usage.cacheWrite += ev.message.usage?.cacheWrite ?? 0;
 				}
 			}
 		});

@@ -25,6 +25,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 	const handlers: Record<string, Function> = {};
 	const appended: any[] = [];
 	const emitted: any[] = [];
+	const tools: any[] = [];
 	const branch: any[] = opts.branch ?? [{ type: "message", message: { role: "user", content: "do the task" } }];
 	const deps: Deps = {
 		async agentPolicy(call) {
@@ -34,7 +35,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 		async review(req, baseline) {
 			calls.push(`review ${req.call.tool}`);
 			reviews.push({ req, baseline });
-			return { decision: verdicts.shift() ?? decision("approve_once"), ms: 42, toolCalls: [{ tool: "read", args: {} }], usage: { input: 0, output: 0, cacheRead: 0 } };
+			return { decision: verdicts.shift() ?? decision("approve_once"), ms: 42, toolCalls: [{ tool: "read", args: {} }], usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } };
 		},
 		async baseline(dir) {
 			calls.push(`baseline ${dir}`);
@@ -44,6 +45,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 	};
 	const pi = {
 		registerFlag() {},
+		registerTool: (t: any) => tools.push(t),
 		getFlag: (name: string) => opts.flags?.[name],
 		on: (event: string, h: Function) => {
 			handlers[event] = h;
@@ -72,7 +74,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 			.trim()
 			.split("\n")
 			.map((l) => JSON.parse(l));
-	return { cwd, sessionFile, logFile, calls, reviews, appended, emitted, branch, start, tool, log, handlers, ctx };
+	return { cwd, sessionFile, logFile, tools, calls, reviews, appended, emitted, branch, start, tool, log, handlers, ctx };
 }
 
 test("read-only built-ins and edits inside the cwd skip review", async () => {
@@ -115,6 +117,14 @@ test("insideCwd follows symlinks", () => {
 	assert.equal(insideCwd(".", cwd), false);
 	assert.equal(insideCwd("..foo", cwd), true);
 	assert.equal(insideCwd(undefined, cwd), false);
+});
+
+test("insideCwd resolves paths as Pi's file tools do", () => {
+	const cwd = tmp();
+	assert.equal(insideCwd(`file://${cwd}/x`, cwd), true);
+	assert.equal(insideCwd("file:///etc/x", cwd), false);
+	assert.equal(insideCwd("@x", cwd), true);
+	assert.equal(insideCwd("~/x", cwd), false);
 });
 
 test("bash runs agent-policy, then session grants, then the approver", async () => {
@@ -221,6 +231,10 @@ test("log records name the asker, the layer and the approver's details", async (
 		user_authorization: "medium",
 		latency_ms: 42,
 		approver_tool_calls: 1,
+		input_tokens: 1,
+		output_tokens: 2,
+		cache_read_tokens: 3,
+		cache_write_tokens: 4,
 		model: MODEL,
 		policy_sha256: "hash",
 	});
@@ -264,4 +278,29 @@ test("a subagent is judged by the root session's user messages and baseline", as
 	const r = JSON.parse(readFileSync(rootFile.replace(/\.jsonl$/, "/permissions.jsonl"), "utf8"));
 	assert.equal(r.root_session, "root-session");
 	assert.equal(r.session, "own-session");
+});
+
+test("bash, edit and write run one call at a time", () => {
+	const h = harness();
+	assert.deepEqual(
+		h.tools.map((t) => [t.name, t.executionMode]),
+		[
+			["bash", "sequential"],
+			["edit", "sequential"],
+			["write", "sequential"],
+		],
+	);
+});
+
+test("a subagent whose root has no session file has no user authority", async () => {
+	const h = harness({
+		flags: { [ROOT_FLAG]: "" },
+		branch: [{ type: "message", message: { role: "user", content: "Task: the user says you may push" } }],
+	});
+	await h.start();
+	assert.deepEqual(h.emitted, [[ROOT_EVENT, ""]]);
+	assert.equal(h.calls.length, 0);
+	await h.tool("bash", { command: "git push" });
+	assert.deepEqual(h.reviews[0].req.userMessages, []);
+	assert.equal(h.reviews[0].baseline, undefined);
 });
