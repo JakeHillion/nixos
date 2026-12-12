@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
 <title>Poker Night</title>
 <link rel="icon" href="unicorn.svg">
 <style>
@@ -24,36 +25,20 @@
     overflow-x: hidden;
   }
 
-  /* Album-cover style backdrop: an explosion of coloured powder over a dark sky. */
+  /* The album covers, tiled behind a dark wash so the panels stay readable. */
   .sky {
-    position: fixed; inset: 0; z-index: -2; overflow: hidden;
-    background:
-      radial-gradient(ellipse at 50% 120%, #2b0f4d 0%, #120a22 60%);
+    position: fixed; inset: 0; z-index: -2; overflow: hidden; background: #120a22;
+    display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 25vw;
   }
-  .burst {
-    position: absolute; border-radius: 50%; filter: blur(48px); opacity: .75;
-    mix-blend-mode: screen; animation: drift 24s ease-in-out infinite alternate;
-  }
-  .b1 { width: 60vmax; height: 60vmax; left: -15vmax; top: -20vmax; background: radial-gradient(circle, #ff2d6f, transparent 65%); }
-  .b2 { width: 55vmax; height: 55vmax; right: -18vmax; top: -10vmax; background: radial-gradient(circle, #ffb627, transparent 65%); animation-delay: -6s; }
-  .b3 { width: 50vmax; height: 50vmax; left: 20vmax; bottom: -25vmax; background: radial-gradient(circle, #00d1c1, transparent 65%); animation-delay: -12s; }
-  .b4 { width: 40vmax; height: 40vmax; right: 5vmax; bottom: -10vmax; background: radial-gradient(circle, #7b2fff, transparent 65%); animation-delay: -18s; }
-  .b5 { width: 35vmax; height: 35vmax; left: 30vmax; top: 10vmax; background: radial-gradient(circle, #3a86ff, transparent 65%); animation-delay: -3s; opacity: .45; }
-  .rings {
-    position: absolute; left: 50%; top: 42%; width: 120vmax; height: 120vmax;
-    transform: translate(-50%, -50%); opacity: .18;
-    background: repeating-conic-gradient(from 0deg, #fff 0 1deg, transparent 1deg 15deg);
-    -webkit-mask: radial-gradient(circle, transparent 12%, #000 13%, transparent 60%);
-            mask: radial-gradient(circle, transparent 12%, #000 13%, transparent 60%);
-    animation: spin 120s linear infinite;
-  }
+  .sky img { width: 100%; height: 100%; object-fit: cover; filter: saturate(1.2); animation: breathe 20s ease-in-out infinite alternate; }
+  .sky img:nth-child(2n) { animation-delay: -10s; }
+  .sky::after { content: ""; position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(18,10,34,.55), rgba(18,10,34,.8)); }
   .grain {
     position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .25;
     background-image: radial-gradient(rgba(255,255,255,.35) 1px, transparent 1px);
     background-size: 3px 3px;
   }
-  @keyframes drift { to { transform: translate(6vmax, 4vmax) scale(1.15); } }
-  @keyframes spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+  @keyframes breathe { to { transform: scale(1.06); } }
 
   main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
 
@@ -147,9 +132,11 @@
 
   footer { text-align: center; color: var(--muted); margin-top: 28px; font-size: .85rem; }
 
-  #fs { position: fixed; right: 16px; top: 16px; z-index: 2; }
-  :fullscreen #fs { display: none; }
   body.idle, body.idle * { cursor: none !important; }
+
+  .stack { display: flex; justify-content: center; flex-wrap: wrap; margin-top: 10px; max-width: 220px; }
+  .chip.mini { display: inline-block; width: 40px; height: 40px; margin: 0 -6px 0 0; box-shadow: 0 3px 0 rgba(0,0,0,.35), 0 4px 8px rgba(0,0,0,.5); }
+  .chip.mini::after { inset: 7px; font-size: .62rem; border-width: 2px; }
 
   /* Landscape screens such as a TV: everything on one screen, sized to the viewport. */
   @media (min-aspect-ratio: 4/3) and (min-width: 900px) {
@@ -161,17 +148,21 @@
     .tag { font-size: 2.4vh; }
     .grid {
       flex: 1; min-height: 0; margin: 0; gap: 2.5vh 2vw;
-      grid-template-columns: 0.8fr 1.2fr; grid-template-rows: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr) auto;
     }
     .panel { min-height: 0; }
-    .blinds { flex-wrap: nowrap; }
+    .blinds { flex-wrap: wrap; }
     .chips { flex-wrap: nowrap; gap: 1vw; }
     .p-blinds { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; justify-content: center; }
     .p-chips { grid-column: 1; grid-row: 2; }
     .wide { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; }
     .panel { padding: 2.5vh 1.8vw; border-radius: 2vh; }
     h2 { font-size: 2.6vh; margin-bottom: 1.5vh; }
-    .blind .v, .slash { font-size: 20vh; }
+    .blind .v, .slash { font-size: 17vh; }
+    .bl.long .v, .bl.long .slash { font-size: 12vh; }
+    .bl.long .stack { max-width: 30vh; }
+    .bl.long .chip.mini { width: 4.6vh; height: 4.6vh; margin-right: -.6vh; }
+    .bl.long .chip.mini::after { inset: .7vh; font-size: 1.2vh; }
     .blind .k { font-size: 2.4vh; }
     .bl { gap: 2vw; }
     .level, .next-up { font-size: 2.8vh; }
@@ -179,6 +170,9 @@
     .chip { width: 10.5vh; height: 10.5vh; margin-bottom: 1vh; }
     .chip::after { inset: 1.7vh; font-size: 3vh; border-width: .35vh; }
     .chip-name { font-size: 2.2vh; }
+    .stack { margin-top: 1.2vh; max-width: 24vh; }
+    .chip.mini { width: 6vh; height: 6vh; margin-right: -1vh; }
+    .chip.mini::after { inset: 1vh; font-size: 1.6vh; border-width: .25vh; }
     .hands { flex: 1; }
     .hands th { font-size: 1.8vh; padding: .8vh .6vw; }
     .hands td { font-size: 2.4vh; padding: .55vh .6vw; }
@@ -197,12 +191,11 @@
 </head>
 <body>
 <div class="sky" aria-hidden="true">
-  <div class="burst b1"></div><div class="burst b2"></div><div class="burst b3"></div>
-  <div class="burst b4"></div><div class="burst b5"></div><div class="rings"></div>
+  <img src="albums/night-visions.jpg" alt=""><img src="albums/smoke-mirrors.png" alt=""><img src="albums/evolve.jpg" alt=""><img src="albums/origins.png" alt="">
+  <img src="albums/evolve.jpg" alt=""><img src="albums/origins.png" alt=""><img src="albums/night-visions.jpg" alt=""><img src="albums/smoke-mirrors.png" alt="">
+  <img src="albums/origins.png" alt=""><img src="albums/night-visions.jpg" alt=""><img src="albums/smoke-mirrors.png" alt=""><img src="albums/evolve.jpg" alt="">
 </div>
 <div class="grain" aria-hidden="true"></div>
-
-<button id="fs" aria-label="Full screen">Full screen</button>
 
 <main>
   <header>
@@ -218,9 +211,9 @@
       <h2>Blinds</h2>
       <div class="blinds">
         <div class="bl">
-          <div class="blind"><div class="v" id="sb">1</div><div class="k">Small</div></div>
+          <div class="blind"><div class="v" id="sb">1</div><div class="k">Small</div><div class="stack" id="sb-chips"></div></div>
           <div class="slash">/</div>
-          <div class="blind"><div class="v" id="bb">2</div><div class="k">Big</div></div>
+          <div class="blind"><div class="v" id="bb">2</div><div class="k">Big</div><div class="stack" id="bb-chips"></div></div>
         </div>
         <div>
           <div class="level" id="level">Level 1</div>
@@ -263,10 +256,21 @@
   const levels = [[1, 2], [2, 4], [3, 6], [5, 10], [10, 20], [15, 30], [25, 50], [50, 100], [75, 150], [100, 200], [200, 400], [500, 1000]];
   let level = 0;
   try { level = Math.min(levels.length - 1, Math.max(0, parseInt(localStorage.getItem("level") || "0", 10) || 0)); } catch (e) {}
+  const denominations = [[100, "black"], [25, "blue"], [10, "green"], [5, "red"], [1, "white"]];
+  function chipsFor(amount) {
+    let html = "";
+    for (const [value, colour] of denominations) {
+      for (; amount >= value; amount -= value) html += '<span class="chip mini ' + colour + '" data-v="' + value + '"></span>';
+    }
+    return html;
+  }
   function showBlinds() {
     const [sb, bb] = levels[level];
     document.getElementById("sb").textContent = sb;
     document.getElementById("bb").textContent = bb;
+    document.querySelector(".bl").classList.toggle("long", bb >= 100);
+    document.getElementById("sb-chips").innerHTML = chipsFor(sb);
+    document.getElementById("bb-chips").innerHTML = chipsFor(bb);
     document.getElementById("level").textContent = "Level " + (level + 1);
     const n = levels[level + 1];
     document.getElementById("next").textContent = n ? "Next: " + n[0] + " / " + n[1] : "Final level";
@@ -276,17 +280,10 @@
   document.getElementById("down").onclick = () => { if (level > 0) { level--; showBlinds(); } };
   showBlinds();
 
-  const fs = document.getElementById("fs");
-  function toggleFullscreen() {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else document.documentElement.requestFullscreen().catch(() => {});
-  }
-  fs.onclick = toggleFullscreen;
   // TV remotes send arrow keys.
   document.addEventListener("keydown", e => {
     if (e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "+" || e.key === "=") document.getElementById("up").click();
     else if (e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "-") document.getElementById("down").click();
-    else if (e.key === "f" || e.key === "Enter") toggleFullscreen();
     else return;
     e.preventDefault();
   });
