@@ -99,6 +99,7 @@
           "caddy-with-dns" = final.callPackage ./pkgs/caddy-with-dns.nix { };
           "ogygia" = ogygia.packages.${final.stdenv.hostPlatform.system}.ogygia;
           "qnaplcd" = final.callPackage ./pkgs/qnaplcd.nix { inherit qnaplcd-menu; };
+          "agent-scope" = final.callPackage ./pkgs/agent-scope { };
           "agent-policy" = final.callPackage ./pkgs/agent-policy { };
           "gitea-actions-vm-image" = final.callPackage ./pkgs/gitea-actions-vm-image {
             gitea-actions-runner = final.unstable.gitea-actions-runner;
@@ -106,10 +107,12 @@
           "llm-proxy" = final.callPackage ./pkgs/llm-proxy.nix { };
           "merge-bot" = final.callPackage ./pkgs/merge-bot { };
           "piPackages"."pi-web-access" = final.callPackage ./pkgs/pi-web-access.nix { };
+          "piPackages"."bash" = final.callPackage ./pkgs/pi-bash { };
           "piPackages"."background-subagents" = final.callPackage ./pkgs/pi-background-subagents { };
           "piPackages"."loop" = final.callPackage ./pkgs/pi-loop { };
           "piPackages"."permissions" = final.callPackage ./pkgs/pi-permissions { };
           "piPackages"."merge-settings" = final.callPackage ./pkgs/pi-merge-settings { };
+          "piPackages"."cgroup" = final.callPackage ./pkgs/pi-cgroup { };
         })
       ];
       mkSystem = import ./lib/mkSystem.nix { inherit inputs; };
@@ -257,6 +260,8 @@
           {
             checks = {
               agent-policy = pkgs.agent-policy;
+              pi-bash = pkgs.piPackages.bash;
+              pi-cgroup = pkgs.piPackages.cgroup;
               pi-permissions = pkgs.piPackages.permissions;
               installer-iso = installerIso;
             } // nixosMachines;

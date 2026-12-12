@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Decision, ReviewRequest } from "./approver.ts";
-import { type Deps, MODEL, ROOT_EVENT, ROOT_FLAG, STOPPED, insideDir, makeScratchpad, register } from "./index.ts";
+import { BASH_HOOKS, type Deps, MODEL, ROOT_EVENT, ROOT_FLAG, STOPPED, insideDir, makeScratchpad, register } from "./index.ts";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "pi-permissions-"));
 
@@ -27,6 +27,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 	const appended: any[] = [];
 	const emitted: any[] = [];
 	const tools: any[] = [];
+	const listeners: Record<string, Function> = {};
 	const branch: any[] = opts.branch ?? [{ type: "message", message: { role: "user", content: "do the task" } }];
 	const deps: Deps = {
 		async agentPolicy(call) {
@@ -57,7 +58,12 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 			appended.push(entry);
 			branch.push(entry);
 		},
-		events: { emit: (channel: string, data: unknown) => emitted.push([channel, data]), on() {} },
+		events: {
+			emit: (channel: string, data: unknown) => emitted.push([channel, data]),
+			on: (channel: string, h: Function) => {
+				listeners[channel] = h;
+			},
+		},
 	};
 	register(pi as any, deps);
 	const ctx = {
@@ -76,7 +82,7 @@ function harness(opts: { verdicts?: Decision[]; policyDenies?: (cmd: string) => 
 			.trim()
 			.split("\n")
 			.map((l) => JSON.parse(l));
-	return { cwd, sessionFile, logFile, scratchRoot, tools, calls, reviews, appended, emitted, branch, start, tool, log, handlers, ctx };
+	return { cwd, sessionFile, logFile, scratchRoot, tools, listeners, calls, reviews, appended, emitted, branch, start, tool, log, handlers, ctx };
 }
 
 test("read-only built-ins and edits inside the cwd skip review", async () => {
@@ -284,8 +290,11 @@ test("a subagent is judged by the root session's user messages and baseline", as
 
 test("bash, edit and write run one call at a time", () => {
 	const h = harness();
+	const bashHooks: any[] = [];
+	h.listeners[BASH_HOOKS]((hook: unknown) => bashHooks.push(hook));
+	const tools = [...bashHooks.map((hook) => hook.definition({ name: "bash" })), ...h.tools];
 	assert.deepEqual(
-		h.tools.map((t) => [t.name, t.executionMode]),
+		tools.map((t) => [t.name, t.executionMode]),
 		[
 			["bash", "sequential"],
 			["edit", "sequential"],
