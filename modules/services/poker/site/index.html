@@ -70,6 +70,8 @@
   .blind .v { font-size: clamp(3rem, 10vw, 4.5rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .blind .k { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .1em; }
   .slash { font-size: clamp(3rem, 10vw, 4.5rem); opacity: .4; line-height: 1; }
+  .p-blinds { position: relative; }
+  .lv { position: absolute; top: 14px; right: 20px; display: flex; align-items: center; gap: 12px; }
   .level { color: var(--muted); }
   .ctl { display: flex; gap: 8px; }
   button {
@@ -168,6 +170,7 @@
     .blind .k { font-size: 2.4vh; }
     .bl { gap: 2vw; }
     .level { font-size: 2.8vh; }
+    .lv { top: 2vh; right: 1.8vw; gap: 1vw; }
     button { font-size: 2.8vh; padding: .8vh 1.4vw; border-radius: 1vh; }
     .chip { width: 10.5vh; height: 10.5vh; margin-bottom: 1vh; }
     .chip::after { inset: 1.7vh; font-size: 3vh; border-width: .35vh; }
@@ -220,7 +223,7 @@
           <div class="slash">/</div>
           <div class="blind"><div class="v" id="bb">2</div><div class="k">Big</div><div id="bb-chips"></div></div>
         </div>
-        <div>
+        <div class="lv">
           <div class="level" id="level">Level 1</div>
           <div class="ctl">
             <button id="down" aria-label="Previous level">&minus;</button>
