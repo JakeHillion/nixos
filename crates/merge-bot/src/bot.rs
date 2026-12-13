@@ -11,6 +11,20 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::{path::PathBuf, sync::Arc};
+use tokio::sync::oneshot;
+
+pub struct Jump {
+    pub repo: RepoName,
+    pub number: u64,
+    pub user: String,
+    pub reply: oneshot::Sender<JumpResult>,
+}
+
+pub enum JumpResult {
+    Done,
+    NotFound,
+    Failed,
+}
 
 pub struct Bot {
     pub api: Api,
@@ -56,49 +70,75 @@ impl Bot {
     }
 
     pub async fn poll(&self, name: &RepoName) -> Result<()> {
-        let dir = self.root.join(&name.owner).join(&name.name);
+        let mut poll = Poll::open(self, name)?;
+        let result = poll.run().await;
+        poll.publish();
+        result
+    }
+
+    pub async fn jump(&self, name: &RepoName, number: u64, user: String) -> Result<bool> {
+        let mut poll = Poll::open(self, name)?;
+        poll.flush().await?;
+        let text = format!("Moved to the front of the merge queue by {user}.");
+        let Some(ack) = poll.state.jump(number, user, queue::now()) else {
+            return Ok(false);
+        };
+        poll.state.notice = Some(Notice::new(number, &ack, &text)?);
+        poll.save()?;
+        poll.publish();
+        Ok(true)
+    }
+}
+
+impl<'a> Poll<'a> {
+    fn open(bot: &'a Bot, name: &'a RepoName) -> Result<Self> {
+        let dir = bot.root.join(&name.owner).join(&name.name);
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("queue.json");
         let remote = Remote::open(
-            &self.cache.join(&name.owner).join(&name.name),
-            &self.api,
+            &bot.cache.join(&name.owner).join(&name.name),
+            &bot.api,
             name,
-            &self.user,
+            &bot.user,
         )?;
-        let mut poll = Poll {
-            bot: self,
+        Ok(Self {
+            bot,
             name,
             remote,
             state: State::load(&path)?.unwrap_or_default(),
             path,
             repo: None,
+        })
+    }
+
+    fn publish(self) {
+        let Some(snapshots) = &self.bot.snapshots else {
+            return;
         };
-        let result = poll.run().await;
-        if let Some(snapshots) = &self.snapshots
-            && let Some((full_name, branch)) = poll.repo.or_else(|| {
-                poll.state
-                    .base
-                    .map(|(branch, _)| (name.to_string(), branch))
+        let mut snapshots = snapshots.write().unwrap();
+        let Some((full_name, branch)) = self.repo.or_else(|| {
+            self.state.base.map(|(branch, _)| {
+                let full_name = snapshots
+                    .get(self.name)
+                    .map_or_else(|| self.name.to_string(), |view| view.full_name.clone());
+                (full_name, branch)
             })
-        {
-            let view = RepoView {
-                gitea: self.api.base.clone(),
+        }) else {
+            return;
+        };
+        snapshots.insert(
+            self.name.clone(),
+            Arc::new(RepoView {
+                gitea: self.bot.api.base.clone(),
                 full_name,
                 branch,
-                entries: poll.state.entries,
-                waiting: poll.state.waiting,
-                history: poll.state.history,
-            };
-            snapshots
-                .write()
-                .unwrap()
-                .insert(name.clone(), Arc::new(view));
-        }
-        result
+                entries: self.state.entries,
+                waiting: self.state.waiting,
+                history: self.state.history,
+            }),
+        );
     }
-}
 
-impl Poll<'_> {
     async fn run(&mut self) -> Result<()> {
         let comments = self.comments().await?;
         if !self.path.exists() {
@@ -786,6 +826,7 @@ impl Poll<'_> {
             branch: latest.default_branch.clone(),
             base: base.into(),
             sha: sha.clone(),
+            built: None,
         });
         self.save()?;
         self.remote.push_main(&latest.default_branch, base, &sha)?;
@@ -831,10 +872,15 @@ impl Poll<'_> {
             tracing::warn!(repo = %self.name, pr = number, branch = pr.head.branch, error = %format!("{error:#}"), "cannot delete PR branch");
         }
         let (key, sha, branch) = (pending.command, pending.sha.clone(), pending.branch.clone());
+        let built = pending.built.clone();
         tracing::info!(repo = %self.name, pr = number, sha, "landed PR");
         self.state.base = Some((branch.clone(), sha.clone()));
         let ack = if let Some(active) = self.state.find(number) {
-            self.state.entry_mut(active).pr = Some((&pr).into());
+            let entry = self.state.entry_mut(active);
+            entry.pr = Some((&pr).into());
+            if built.is_some() {
+                entry.built = built;
+            }
             let event = self.state.finish(
                 active,
                 Outcome::Landed,
