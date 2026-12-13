@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, Method, Response, StatusCode, Url, header};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -312,7 +312,7 @@ pub struct CombinedStatus {
     pub total_count: usize,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Status {
     pub id: u64,
     pub context: String,
