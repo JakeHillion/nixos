@@ -413,9 +413,25 @@ def web_scenarios(number):
     assert headers["Referrer-Policy"] == "same-origin"
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Content-Security-Policy"] == (
-        f"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {URL}; "
+        f"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; "
+        f"form-action 'self' {URL}; "
         "frame-ancestors 'none'; base-uri 'none'"
     )
+    for path in (
+        "/fonts/roboto-400.woff2",
+        "/fonts/roboto-500.woff2",
+        "/fonts/roboto-700.woff2",
+        "/fonts/roboto-mono.woff2",
+    ):
+        code, font_headers, font = open_page(anon, WEB + path)
+        assert code == 200 and font[:4] == b"wOF2" and len(font) > 1000
+        assert font_headers["Content-Type"] == "font/woff2"
+        assert (
+            font_headers["Cache-Control"]
+            == "public, max-age=31536000, immutable"
+        )
+    for path in ("/fonts/", "/fonts/roboto.woff2", "/fonts/other.woff2"):
+        assert get_web(anon, path) == (code, body)
     repo = "/admin/queue"
     pr = f"{repo}/pulls/{number}"
     for path in (repo, pr, "/does/not/exist", "/logout"):
@@ -684,7 +700,9 @@ def queue_scenarios():
     pr_path = f"/admin/queue/pulls/{first}"
     status(tip, "pending")
     wait_for(
-        lambda: b"ci/test: Running" in get_web(viewer, pr_path)[1],
+        lambda: b'<span class="name">ci/test</span>'
+        in (page := get_web(viewer, pr_path)[1])
+        and b'<span class="state">Running' in page,
         "running check in UI",
     )
     assert (
