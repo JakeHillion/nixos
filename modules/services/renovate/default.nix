@@ -7,6 +7,10 @@ let
   gitAuthorName = "Renovate Bot";
   gitAuthorEmail = "renovate-bot@noreply.gitea.hillion.co.uk";
 
+  renovate = pkgs.renovate.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ../../../patches/renovate/gitea-no-merge-style.patch ];
+  });
+
   # curl leaves credentials out of the effective URL, which git takes for a
   # redirect to a URL without Renovate's token, so git needs another way to get
   # it for the requests that follow.
@@ -173,7 +177,7 @@ in
 
         EnvironmentFile = config.age.secrets."renovate/environment".path;
         LoadCredential = "environment:${config.age.secrets."renovate/environment".path}";
-        ExecStart = "${pkgs.renovate}/bin/renovate";
+        ExecStart = "${renovate}/bin/renovate";
       };
 
       environment = {

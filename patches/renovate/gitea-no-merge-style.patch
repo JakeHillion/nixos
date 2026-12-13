@@ -1,0 +1,19 @@
+Don't skip a Gitea repository that allows no merge style. Renovate only
+merges through one when it merges a PR itself; with automergeType
+"pr-comment" a merge bot lands its PRs, and that bot's repositories allow
+only manual merges so the queue is the only way in.
+
+--- a/lib/modules/platform/gitea/index.ts
++++ b/lib/modules/platform/gitea/index.ts
+@@ -341,10 +341,7 @@
+     if (mergeStyle) {
+       config.mergeMethod = mergeStyle;
+     } else {
+-      logger.debug(
+-        'Repository has no allowed merge methods - aborting renovation',
+-      );
+-      throw new Error(REPOSITORY_BLOCKED);
++      logger.debug('Repository has no allowed merge methods');
+     }
+ 
+     // Determine author email and branches
