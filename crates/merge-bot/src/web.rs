@@ -6,7 +6,6 @@ use crate::gitea::{RepoName, api_url, append, repo_url};
 use anyhow::Result;
 use axum::{
     Router,
-    body::Body,
     extract::{Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
@@ -30,28 +29,6 @@ const ACCESS_TTL: Duration = Duration::from_secs(60);
 const MAX_LOGINS: usize = 4096;
 const MAX_SESSIONS: usize = 4096;
 const MAX_CACHED_REPOS: usize = 512;
-
-// Public, immutable assets: the only responses exempt from `no-store`. They are
-// built from nixpkgs' Roboto packages, embedded in the binary and served from
-// fixed paths, nothing else.
-macro_rules! font {
-    ($file:literal) => {
-        include_bytes!(concat!(env!("MERGE_BOT_FONTS"), "/", $file))
-    };
-}
-const FONT_TYPE: HeaderValue = HeaderValue::from_static("font/woff2");
-const FONT_CACHE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
-const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
-
-fn font_path(path: &str) -> Option<&'static [u8]> {
-    match path {
-        "/fonts/roboto-400.woff2" => Some(font!("roboto-400.woff2")),
-        "/fonts/roboto-500.woff2" => Some(font!("roboto-500.woff2")),
-        "/fonts/roboto-700.woff2" => Some(font!("roboto-700.woff2")),
-        "/fonts/roboto-mono.woff2" => Some(font!("roboto-mono.woff2")),
-        _ => None,
-    }
-}
 
 pub type Snapshots = Arc<RwLock<BTreeMap<RepoName, Arc<RepoView>>>>;
 
@@ -155,7 +132,7 @@ pub async fn serve(
         cookies: Cookies::new(oauth.public_url.scheme() == "https"),
         oauth,
         csp: HeaderValue::from_str(&format!(
-            "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self' {gitea_origin}; frame-ancestors 'none'; base-uri 'none'"
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {gitea_origin}; frame-ancestors 'none'; base-uri 'none'"
         ))?,
         client: Client::builder()
             .redirect(Policy::none())
@@ -190,16 +167,12 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
         };
         (session, pending)
     };
-    let font = (request.method() == Method::GET)
-        .then(|| font_path(path))
-        .flatten();
     let mut response = match (request.method(), path, session) {
         (&Method::GET, "/login", _) => web.login(pre_login),
         (&Method::GET, "/oauth/callback", _) => {
             let callback = Query::<Callback>::try_from_uri(request.uri()).ok();
             web.callback(pending, callback.map(|q| q.0), id).await
         }
-        _ if font.is_some() => font_response(font.unwrap()),
         (_, _, None) => view::sign_in(),
         (&Method::POST, "/logout", Some(_)) => {
             if browser.get(header::ORIGIN).is_some_and(|origin| {
@@ -240,18 +213,7 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
             "same-origin"
         }),
     );
-    headers.insert(
-        header::CACHE_CONTROL,
-        if font.is_some() { FONT_CACHE } else { NO_STORE },
-    );
-    response
-}
-
-fn font_response(body: &'static [u8]) -> Response {
-    let mut response = Response::new(Body::from(body));
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, FONT_TYPE);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
@@ -538,27 +500,6 @@ mod tests {
             response.headers()[header::SET_COOKIE],
             "__Host-mergebot_session=test; Max-Age=43200; Path=/; HttpOnly; SameSite=Lax; Secure"
         );
-    }
-
-    #[test]
-    fn font_routes_serve_only_the_built_fonts() {
-        for font in ["roboto-400", "roboto-500", "roboto-700", "roboto-mono"] {
-            assert!(
-                font_path(&format!("/fonts/{font}.woff2")).is_some(),
-                "{font}"
-            );
-        }
-        for path in [
-            "/fonts/",
-            "/fonts/roboto.woff2",
-            "/fonts/roboto-400.woff2/",
-            "/fonts/roboto-400.ttf",
-            "/fonts/other.woff2",
-            "/fonts/../secrets",
-            "/",
-        ] {
-            assert!(font_path(path).is_none(), "{path}");
-        }
     }
 
     #[test]
