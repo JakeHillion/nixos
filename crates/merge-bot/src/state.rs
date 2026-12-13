@@ -1,5 +1,5 @@
 use crate::gitea::Comment;
-use crate::queue::Entry;
+use crate::queue::{self, Entry, PrInfo};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ const MARKER: &str = "merge-bot/v1 ";
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Ack {
-    Enqueue { entry: Entry },
+    Enqueue { entry: Box<Entry> },
     Remove { key: u64, command: Option<u64> },
     Refuse { command: u64 },
 }
@@ -64,6 +64,28 @@ pub struct Pending {
     pub sha: String,
 }
 
+const HISTORY_LIMIT: usize = 50;
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Landed,
+    Removed,
+    Cancelled,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Event {
+    pub outcome: Outcome,
+    pub reason: String,
+    pub number: u64,
+    pub pr: Option<PrInfo>,
+    pub queued_at: Option<u64>,
+    pub built_at: Option<u64>,
+    pub finished_at: u64,
+    pub target_url: Option<String>,
+}
+
 #[derive(Default, Deserialize, Serialize)]
 pub struct State {
     pub cursor: u64,
@@ -73,9 +95,33 @@ pub struct State {
     pub notice: Option<Notice>,
     pub pending: Option<Pending>,
     pub recovered_commands: BTreeSet<u64>,
+    #[serde(default)]
+    pub history: Vec<Event>,
 }
 
 impl State {
+    pub fn finish(
+        &mut self,
+        index: usize,
+        outcome: Outcome,
+        reason: String,
+        target_url: Option<String>,
+    ) {
+        let entry = self.entries.remove(index);
+        self.history.push(Event {
+            outcome,
+            reason,
+            number: entry.number,
+            pr: entry.pr,
+            queued_at: entry.queued_at,
+            built_at: entry.built.and_then(|b| b.at),
+            finished_at: queue::now(),
+            target_url,
+        });
+        self.history
+            .drain(..self.history.len().saturating_sub(HISTORY_LIMIT));
+    }
+
     pub fn load(path: &Path) -> Result<Option<Self>> {
         match fs::read(path) {
             Ok(bytes) => Ok(Some(
@@ -120,7 +166,7 @@ impl State {
             match ack {
                 Ack::Enqueue { mut entry } if number == entry.number => {
                     entry.built = None;
-                    queue.insert(number, (comment.id, entry));
+                    queue.insert(number, (comment.id, *entry));
                 }
                 Ack::Remove { .. } => {
                     queue.remove(&number);
@@ -132,5 +178,51 @@ impl State {
         entries.sort_by_key(|(comment, _)| *comment);
         state.entries = entries.into_iter().map(|(_, entry)| entry).collect();
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn old_state() -> State {
+        serde_json::from_str(
+            r#"{
+            "cursor":1,"since":null,"base":null,"notice":null,"pending":null,
+            "recovered_commands":[],"entries":[{
+                "number":3,"head":"abcdef","base":"main","user_id":1,
+                "username":"alice","strategy":"rebase","command":1,
+                "built":{"parent":"123abc","sha":"456def"}
+            }]
+        }"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn loads_state_from_before_the_web_ui() {
+        let state = old_state();
+        assert!(state.history.is_empty());
+        assert!(state.entries[0].queued_at.is_none());
+        assert!(state.entries[0].pr.is_none());
+        assert!(state.entries[0].built.as_ref().unwrap().at.is_none());
+    }
+
+    #[test]
+    fn history_keeps_only_the_most_recent_events() {
+        let mut state = State::default();
+        let mut entry = old_state().entries.remove(0);
+        for n in 1..=HISTORY_LIMIT as u64 + 3 {
+            entry.number = n;
+            state.entries.push(entry.clone());
+            state.finish(0, Outcome::Removed, "Test removal".into(), None);
+        }
+        assert!(state.entries.is_empty());
+        assert_eq!(state.history.len(), HISTORY_LIMIT);
+        assert_eq!(state.history[0].number, 4);
+        assert_eq!(
+            state.history.last().unwrap().number,
+            HISTORY_LIMIT as u64 + 3
+        );
     }
 }
