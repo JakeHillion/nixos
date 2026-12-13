@@ -303,3 +303,112 @@ pub fn check_pull(pr: &PullRequest, base: &str) -> Result<()> {
     );
     Ok(())
 }
+
+/// Gitea's own conditions for deleting a merged PR's head branch.
+pub fn check_branch_deletion(
+    repo: &Repo,
+    pr: &PullRequest,
+    branch: &Branch,
+    open: &[PullRequest],
+) -> Result<()> {
+    ensure!(pr.head.repo_id == pr.base.repo_id, "PR is from a fork");
+    ensure!(
+        pr.head.branch != repo.default_branch,
+        "branch is the default branch"
+    );
+    ensure!(!branch.protected, "branch is protected");
+    ensure!(
+        branch.commit.id == pr.head.sha,
+        "branch has moved since the PR was landed"
+    );
+    ensure!(
+        !open
+            .iter()
+            .any(|other| other.head.repo_id == pr.head.repo_id
+                && other.head.branch == pr.head.branch),
+        "another open PR uses the branch"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, from_value, json};
+
+    fn pull(head_repo: u64, branch: &str) -> Value {
+        json!({
+            "state": "open",
+            "merged": false,
+            "draft": false,
+            "mergeable": true,
+            "title": "Feature",
+            "body": "",
+            "base": {"ref": "main", "sha": "base", "repo_id": 1},
+            "head": {"ref": branch, "sha": "head", "repo_id": head_repo},
+            "user": {"id": 1, "login": "alice"},
+        })
+    }
+
+    #[test]
+    fn branch_deletion_follows_gitea() {
+        let repo: Repo = from_value(json!({
+            "full_name": "admin/queue",
+            "default_branch": "main",
+            "archived": false,
+            "mirror": false,
+            "allow_manual_merge": true,
+            "default_delete_branch_after_merge": true,
+            "permissions": {"push": true},
+        }))
+        .unwrap();
+        let branch = |name: &str, protected: bool, sha: &str| -> Branch {
+            from_value(json!({
+                "name": name,
+                "protected": protected,
+                "effective_branch_protection_name": "",
+                "user_can_merge": true,
+                "commit": {"id": sha},
+            }))
+            .unwrap()
+        };
+        let check = |pr: Value, branch: &Branch, open: &[Value]| {
+            let open: Vec<PullRequest> = open
+                .iter()
+                .map(|p| from_value(p.clone()).unwrap())
+                .collect();
+            check_branch_deletion(&repo, &from_value(pr).unwrap(), branch, &open)
+                .map_err(|e| e.to_string())
+        };
+        let feature = branch("feature", false, "head");
+        assert_eq!(check(pull(1, "feature"), &feature, &[]), Ok(()));
+        assert_eq!(
+            check(
+                pull(1, "feature"),
+                &feature,
+                &[pull(2, "feature"), pull(1, "other")]
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            check(pull(2, "feature"), &feature, &[]),
+            Err("PR is from a fork".into())
+        );
+        assert_eq!(
+            check(pull(1, "main"), &branch("main", false, "head"), &[]),
+            Err("branch is the default branch".into())
+        );
+        assert_eq!(
+            check(pull(1, "feature"), &branch("feature", true, "head"), &[]),
+            Err("branch is protected".into())
+        );
+        assert_eq!(
+            check(pull(1, "feature"), &branch("feature", false, "newer"), &[]),
+            Err("branch has moved since the PR was landed".into())
+        );
+        assert_eq!(
+            check(pull(1, "feature"), &feature, &[pull(1, "feature")]),
+            Err("another open PR uses the branch".into())
+        );
+    }
+}
