@@ -146,6 +146,8 @@ in
   options.custom.home.pi.enable = lib.mkEnableOption "Pi coding agent setup";
 
   config = lib.mkIf cfg.enable {
+    custom.services.llm_proxy.enable = true;
+
     custom.impermanence = lib.mkIf config.custom.impermanence.enable {
       userExtraFiles.${user} = [
         ".pi/agent/auth.json"
