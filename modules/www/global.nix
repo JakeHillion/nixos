@@ -148,15 +148,6 @@ in
           }
           reverse_proxy http://${locations.services.dancefloor}:8080
         '';
-        "poker.hillion.co.uk".extraConfig = ''
-          tls {
-            dns cloudflare {
-              zone_token {env.CF_ZONE_TOKEN}
-              api_token {env.CF_API_TOKEN_HILLION_CO_UK}
-            }
-          }
-          reverse_proxy http://${locations.services.poker}:8090
-        '';
         "ntfy.hillion.co.uk".extraConfig = ''
           tls {
             dns cloudflare {
