@@ -228,6 +228,22 @@ def comment(number, text):
     )
 
 
+def render(body):
+    req = Request(
+        URL + "/api/v1/markdown",
+        data=json.dumps(
+            {"Text": body, "Mode": "comment", "Context": "/admin/queue"}
+        ).encode(),
+        headers={
+            "Authorization": auth("admin"),
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=10) as response:
+        return response.read().decode()
+
+
 def landed(number, sha):
     comment(number, f"Landed in `{sha}`")
     pr = pull(number)
@@ -695,8 +711,14 @@ def queue_scenarios():
     first, ids = make_pr([("one", "first"), ("one", "second")])
     command(first, "rebase")
     ack = comment(first, "Queued with strategy `rebase`")
-    assert ack.splitlines()[0].startswith("merge-bot/v1 ")
+    marker = ack.splitlines()[0]
+    assert marker.startswith("<!-- merge-bot/v1 {")
+    assert marker.endswith("} -->")
     assert f"{WEB}/admin/queue/pulls/{first}" in ack.split("\n", 1)[1]
+    rendered = render(ack)
+    assert "merge-bot/v1" not in rendered
+    assert "enqueue" not in rendered
+    assert "Queued with strategy" in rendered
     tip = queued(first)
     viewer = web_scenarios(first)
     pr_path = f"/admin/queue/pulls/{first}"
