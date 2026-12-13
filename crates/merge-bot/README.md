@@ -17,8 +17,12 @@ max_speculative = 5             # optional, positive, defaults to 5
 The supported Gitea strategies are `merge`, `rebase`, `rebase-merge` and `squash`.
 Comment `@<bot-login> <strategy>` on a PR to queue it, or `@<bot-login> cancel`
 to remove it. A duplicate enqueue is refused; cancel first to change strategy.
-CI should test pushes to `merge-queue/*` and report statuses on those exact
-commits. The default branch advances only by a fast-forward to a tested commit.
+The bot first waits for the PR head's checks without reserving a queue position.
+It turns away failed PRs and appends passing PRs to the back of the queue. A
+head change in either stage requires a fresh enqueue after review. CI should
+report statuses on both the PR head and pushes to `merge-queue/*`, using the
+same required status patterns for both. The default branch advances only by a
+fast-forward to a tested queue commit.
 Beside each `merge-queue/N` the bot keeps `refs/merge-queue/N/base` at the commit
 that branch is built on, so `base..merge-queue/N` is exactly what PR N adds.
 
@@ -75,5 +79,16 @@ the merge commit itself gets none.
 
 Queue state and a bare Git repository live under `STATE_DIR/<owner>/<name>/`.
 State updates use atomic rename. If `queue.json` is missing, the bot restores
-the queue from its own acknowledgements and refreshes existing queue refs before
-using any CI results.
+waiting PRs, queue order and any recorded outcomes from its own acknowledgements,
+and refreshes existing queue refs before using any queue CI results. Older
+acknowledgements still restore queued PRs, but did not record journey details.
+
+The web UI shows each PR's retained attempts and the last 24 hours of outcomes
+per repository. Full history keeps up to 300 outcomes per repository, including
+those older than 24 hours, and uses the same access check as the queue.
+Repository admins can use **Move to front** on the repository queue page to
+prioritize a queued PR, behind any landing already in progress. The bot rebuilds
+the speculative chain in the new order, posts who moved the PR on Gitea and
+shows the move in the PR's timeline. PRs still waiting for head checks have no
+position to move. The new order is only in `queue.json`: recovery from comments
+restores the original admission order.
