@@ -10,6 +10,51 @@ use std::path::Path;
 pub struct Queue {
     pub heads: BTreeMap<u64, String>,
     pub bases: BTreeMap<u64, String>,
+    /// PR numbers from the front of the queue.
+    pub order: Vec<u64>,
+}
+
+/// A ref to move from `before` to `after`, where an empty sha means absent.
+#[derive(Debug, PartialEq)]
+struct Update {
+    name: String,
+    before: String,
+    after: String,
+}
+
+/// The ref updates from `old` to `new`, one group per queue entry: its branch
+/// and base ref. Entries go in queue order, then those leaving the queue.
+fn updates(old: &Queue, new: &Queue) -> Vec<Vec<Update>> {
+    let mut numbers = new.order.clone();
+    for number in [&old.heads, &old.bases, &new.heads, &new.bases]
+        .into_iter()
+        .flat_map(BTreeMap::keys)
+    {
+        if !numbers.contains(number) {
+            numbers.push(*number);
+        }
+    }
+    let refs = [
+        (&old.heads, &new.heads, "refs/heads/merge-queue/", ""),
+        (&old.bases, &new.bases, "refs/merge-queue/", "/base"),
+    ];
+    numbers
+        .into_iter()
+        .map(|number| {
+            refs.iter()
+                .filter_map(|(old, new, prefix, suffix)| {
+                    let before = old.get(&number);
+                    let after = new.get(&number);
+                    (before != after).then(|| Update {
+                        name: format!("{prefix}{number}{suffix}"),
+                        before: before.cloned().unwrap_or_default(),
+                        after: after.cloned().unwrap_or_default(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| !group.is_empty())
+        .collect()
 }
 
 pub struct Remote {
@@ -95,6 +140,7 @@ impl Remote {
         Ok(Queue {
             heads: self.numbered_refs("refs/remotes/merge-bot/queue/", "")?,
             bases: self.numbered_refs("refs/remotes/merge-bot/queue-base/", "/base")?,
+            ..Queue::default()
         })
     }
 
@@ -116,40 +162,25 @@ impl Remote {
     }
 
     /// Moves the queue branches, and the `refs/merge-queue/N/base` ref naming the commit
-    /// each is built on, from `old` to `new` in one atomic push.
+    /// each is built on, from `old` to `new`.
+    ///
+    /// Each entry is its own push, front of the queue first, so each push brings
+    /// only that entry's new commit and CI sees every branch's commit as new.
     pub fn sync_queue(&self, old: &Queue, new: &Queue) -> Result<bool> {
-        let mut leases = Vec::new();
-        let mut refspecs = Vec::new();
-        let refs = [
-            (&old.heads, &new.heads, "refs/heads/merge-queue/", ""),
-            (&old.bases, &new.bases, "refs/merge-queue/", "/base"),
-        ];
-        for (old, new, prefix, suffix) in refs {
-            for number in old
-                .keys()
-                .chain(new.keys().filter(|n| !old.contains_key(n)))
-            {
-                let before = old.get(number);
-                let after = new.get(number);
-                if before == after {
-                    continue;
-                }
-                let r = format!("{prefix}{number}{suffix}");
-                let before = before.map_or("", String::as_str);
-                let after = after.map_or("", String::as_str);
-                leases.push(format!("--force-with-lease={r}:{before}"));
-                refspecs.push(format!("{after}:{r}"));
-            }
+        let updates = updates(old, new);
+        for group in &updates {
+            let mut args = vec!["--atomic".to_owned(), "--no-follow-tags".to_owned()];
+            args.extend(
+                group
+                    .iter()
+                    .map(|u| format!("--force-with-lease={}:{}", u.name, u.before)),
+            );
+            args.push(self.url.clone());
+            args.extend(group.iter().map(|u| format!("{}:{}", u.after, u.name)));
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            self.run("push", &args).context("publish queue branches")?;
         }
-        if refspecs.is_empty() {
-            return Ok(false);
-        }
-        let mut args = vec!["--atomic", "--no-follow-tags"];
-        args.extend(leases.iter().map(String::as_str));
-        args.push(&self.url);
-        args.extend(refspecs.iter().map(String::as_str));
-        self.run("push", &args).context("publish queue branches")?;
-        Ok(true)
+        Ok(!updates.is_empty())
     }
 
     pub fn push_main(&self, branch: &str, base: &str, sha: &str) -> Result<()> {
@@ -174,5 +205,67 @@ pub fn email(user: &User) -> String {
         format!("{}+{}@users.noreply", user.id, user.login)
     } else {
         user.email.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue(entries: &[(u64, &str, &str)]) -> Queue {
+        let mut queue = Queue::default();
+        for &(number, base, head) in entries {
+            queue.bases.insert(number, base.into());
+            queue.heads.insert(number, head.into());
+            queue.order.push(number);
+        }
+        queue
+    }
+
+    fn update(name: &str, before: &str, after: &str) -> Update {
+        Update {
+            name: name.into(),
+            before: before.into(),
+            after: after.into(),
+        }
+    }
+
+    #[test]
+    fn updates_push_each_entry_in_queue_order_then_removals() {
+        let old = queue(&[(1538, "m0", "a0"), (1537, "a0", "b0")]);
+        let new = queue(&[(1540, "m1", "c1"), (1538, "c1", "a1"), (1541, "a1", "d1")]);
+        assert_eq!(
+            updates(&old, &new),
+            vec![
+                vec![
+                    update("refs/heads/merge-queue/1540", "", "c1"),
+                    update("refs/merge-queue/1540/base", "", "m1"),
+                ],
+                vec![
+                    update("refs/heads/merge-queue/1538", "a0", "a1"),
+                    update("refs/merge-queue/1538/base", "m0", "c1"),
+                ],
+                vec![
+                    update("refs/heads/merge-queue/1541", "", "d1"),
+                    update("refs/merge-queue/1541/base", "", "a1"),
+                ],
+                vec![
+                    update("refs/heads/merge-queue/1537", "b0", ""),
+                    update("refs/merge-queue/1537/base", "a0", ""),
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn updates_skip_unchanged_entries_and_refs() {
+        let old = queue(&[(1, "m", "a"), (2, "a", "b")]);
+        let mut new = queue(&[(1, "m", "a"), (2, "a", "c")]);
+        assert_eq!(
+            updates(&old, &new),
+            vec![vec![update("refs/heads/merge-queue/2", "b", "c")]]
+        );
+        new = queue(&[(1, "m", "a"), (2, "a", "b")]);
+        assert!(updates(&old, &new).is_empty());
     }
 }

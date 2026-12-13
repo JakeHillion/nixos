@@ -520,6 +520,7 @@ impl Poll<'_> {
             let number = self.state.entries[i].number;
             new.bases.insert(number, parent);
             new.heads.insert(number, tip.clone());
+            new.order.push(number);
             i += 1;
         }
         for entry in &mut self.state.entries[i..] {
