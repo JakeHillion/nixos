@@ -1,6 +1,6 @@
 mod view;
 
-pub use view::{ChecksView, RepoView};
+pub use view::RepoView;
 
 use crate::gitea::{RepoName, api_url, append, repo_url};
 use anyhow::Result;
@@ -438,14 +438,12 @@ impl Web {
             .filter_map(std::future::ready)
             .collect()
             .await;
-        repos.sort_by(|(a, va), (b, vb)| {
-            (va.entries.is_empty(), a).cmp(&(vb.entries.is_empty(), b))
-        });
+        repos.sort_by(|(a, va), (b, vb)| (va.is_idle(), a).cmp(&(vb.is_idle(), b)));
         view::home(&session.login, &repos)
     }
 
     async fn repo_page(&self, session: &Session, path: &str) -> Response {
-        let Some((name, pr)) = parse_path(path) else {
+        let Some((name, page)) = parse_path(path) else {
             return not_found();
         };
         if !self.readable(session, &name).await {
@@ -454,32 +452,43 @@ impl Web {
         let Some(repo) = self.snapshots.read().unwrap().get(&name).cloned() else {
             return not_found();
         };
-        match pr {
-            Some(number) => view::pull(&session.login, &name, &repo, number),
-            None => view::repo(&session.login, &name, &repo),
+        match page {
+            RepoPage::Queue => view::repo(&session.login, &name, &repo),
+            RepoPage::History => view::history(&session.login, &name, &repo),
+            RepoPage::Pull(number) => {
+                view::pull(&session.login, &name, &repo, number, crate::queue::now())
+            }
         }
     }
 }
 
-fn parse_path(path: &str) -> Option<(RepoName, Option<u64>)> {
+#[derive(Debug, PartialEq, Eq)]
+enum RepoPage {
+    Queue,
+    History,
+    Pull(u64),
+}
+
+fn parse_path(path: &str) -> Option<(RepoName, RepoPage)> {
     let mut parts = path.strip_prefix('/')?.split('/');
     let owner = parts.next()?;
     let repo = parts.next()?;
-    let pr = match parts.next() {
-        None => None,
+    let page = match parts.next() {
+        None => RepoPage::Queue,
+        Some("history") if parts.next().is_none() => RepoPage::History,
         Some("pulls") => {
             let number = parts.next()?;
             if !number.bytes().all(|b| b.is_ascii_digit()) || parts.next().is_some() {
                 return None;
             }
-            Some(number.parse::<std::num::NonZeroU64>().ok()?.get())
+            RepoPage::Pull(number.parse::<std::num::NonZeroU64>().ok()?.get())
         }
         _ => return None,
     };
     if owner.len() > 100 || repo.len() > 100 {
         return None;
     }
-    Some((RepoName::parse(&format!("{owner}/{repo}")).ok()?, pr))
+    Some((RepoName::parse(&format!("{owner}/{repo}")).ok()?, page))
 }
 
 fn random_id() -> Option<String> {
@@ -565,7 +574,11 @@ mod tests {
     fn repository_routes_accept_only_gitea_name_segments() {
         let (name, number) = parse_path("/Owner/repo-1.0/pulls/42").unwrap();
         assert_eq!(name.to_string(), "owner/repo-1.0");
-        assert_eq!(number, Some(42));
+        assert_eq!(number, RepoPage::Pull(42));
+        assert_eq!(
+            parse_path("/owner/repo/history").unwrap().1,
+            RepoPage::History
+        );
         for path in [
             "/owner/..",
             "/owner/%2f",
@@ -573,6 +586,7 @@ mod tests {
             "/owner/repo/",
             "/owner/repo/pulls/+1",
             "/owner/repo/pulls/1/extra",
+            "/owner/repo/history/extra",
         ] {
             assert!(parse_path(path).is_none(), "{path}");
         }
