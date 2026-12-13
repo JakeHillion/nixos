@@ -562,9 +562,20 @@ impl Poll<'_> {
     }
 
     async fn checks(&self, rules: &Rules, sha: &str) -> Result<(Check, Vec<Status>)> {
-        let statuses = || {
-            self.api()
+        let statuses = || async {
+            let mut statuses = self
+                .api()
                 .list::<Status>(self.api().repo(self.name, &["commits", sha, "statuses"]))
+                .await?;
+            // Gitea Actions links its runs relative to Gitea.
+            for status in &mut statuses {
+                if !status.target_url.is_empty()
+                    && let Ok(url) = self.api().base.join(&status.target_url)
+                {
+                    status.target_url = url.into();
+                }
+            }
+            Result::<_>::Ok(statuses)
         };
         if let Some(required) = &rules.checks {
             let mut statuses = statuses().await?;
