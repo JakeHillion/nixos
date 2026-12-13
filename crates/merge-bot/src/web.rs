@@ -2,12 +2,13 @@ mod view;
 
 pub use view::RepoView;
 
-use crate::gitea::{RepoName, api_url, append, repo_url};
+use crate::bot::{Jump, JumpResult};
+use crate::gitea::{Repo, RepoName, api_url, append, repo_url};
 use anyhow::Result;
 use axum::{
-    Router,
+    Form, Router,
     body::Body,
-    extract::{Query, Request, State},
+    extract::{FromRequest, Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
@@ -22,7 +23,10 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, oneshot},
+};
 
 const LOGIN_TTL: Duration = Duration::from_secs(600);
 const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
@@ -68,6 +72,7 @@ struct Web {
     csp: HeaderValue,
     client: Client,
     snapshots: Snapshots,
+    jumps: mpsc::Sender<Jump>,
     auth: Mutex<Auth>,
     cookies: Cookies,
 }
@@ -121,8 +126,20 @@ struct PreLogin {
 struct Session {
     token: String,
     login: String,
+    csrf: String,
     expires: Instant,
     access: Mutex<HashMap<RepoName, (Instant, bool)>>,
+}
+
+impl Session {
+    fn valid_csrf(&self, token: Option<&str>) -> bool {
+        token.is_some_and(|token| bool::from(self.csrf.as_bytes().ct_eq(token.as_bytes())))
+    }
+}
+
+#[derive(Deserialize)]
+struct JumpForm {
+    csrf: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -147,29 +164,42 @@ pub async fn serve(
     gitea: Url,
     oauth: OAuth,
     snapshots: Snapshots,
+    jumps: mpsc::Sender<Jump>,
 ) -> Result<()> {
-    let gitea_origin = gitea.origin().ascii_serialization();
-    let web = Web {
-        gitea,
-        redirect_uri: append(&oauth.public_url, &["oauth", "callback"]),
-        cookies: Cookies::new(oauth.public_url.scheme() == "https"),
-        oauth,
-        csp: HeaderValue::from_str(&format!(
-            "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self' {gitea_origin}; frame-ancestors 'none'; base-uri 'none'"
-        ))?,
-        client: Client::builder()
-            .redirect(Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()?,
-        snapshots,
-        auth: Mutex::default(),
-    };
+    let web = Web::new(gitea, oauth, snapshots, jumps)?;
     axum::serve(
         listener,
         Router::new().fallback(handle).with_state(Arc::new(web)),
     )
     .await?;
     Ok(())
+}
+
+impl Web {
+    fn new(
+        gitea: Url,
+        oauth: OAuth,
+        snapshots: Snapshots,
+        jumps: mpsc::Sender<Jump>,
+    ) -> Result<Self> {
+        let gitea_origin = gitea.origin().ascii_serialization();
+        Ok(Self {
+            gitea,
+            redirect_uri: append(&oauth.public_url, &["oauth", "callback"]),
+            cookies: Cookies::new(oauth.public_url.scheme() == "https"),
+            oauth,
+            csp: HeaderValue::from_str(&format!(
+                "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self' {gitea_origin}; frame-ancestors 'none'; base-uri 'none'"
+            ))?,
+            client: Client::builder()
+                .redirect(Policy::none())
+                .timeout(Duration::from_secs(10))
+                .build()?,
+            snapshots,
+            jumps,
+            auth: Mutex::default(),
+        })
+    }
 }
 
 async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
@@ -193,15 +223,20 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
     let font = (request.method() == Method::GET)
         .then(|| font_path(path))
         .flatten();
-    let mut response = match (request.method(), path, session) {
-        (&Method::GET, "/login", _) => web.login(pre_login),
-        (&Method::GET, "/oauth/callback", _) => {
+    let callback_path = path == "/oauth/callback";
+    let mut response = match (request.method(), path, session, parse_path(path)) {
+        (&Method::GET, "/login", _, _) => web.login(pre_login),
+        (&Method::GET, "/oauth/callback", _, _) => {
             let callback = Query::<Callback>::try_from_uri(request.uri()).ok();
             web.callback(pending, callback.map(|q| q.0), id).await
         }
         _ if font.is_some() => font_response(font.unwrap()),
-        (_, _, None) => view::sign_in(),
-        (&Method::POST, "/logout", Some(_)) => {
+        (&Method::POST, _, Some(session), Some((name, RepoPage::Jump(number)))) => {
+            web.jump(&session, name, number, request).await
+        }
+        (_, _, _, Some((_, RepoPage::Jump(_)))) => not_found(),
+        (_, _, None, _) => view::sign_in(),
+        (&Method::POST, "/logout", Some(_), _) => {
             if browser.get(header::ORIGIN).is_some_and(|origin| {
                 origin.as_bytes()
                     != web
@@ -222,8 +257,10 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
                 response
             }
         }
-        (&Method::GET, "/", Some(session)) => web.home(&session).await,
-        (&Method::GET, path, Some(session)) => web.repo_page(&session, path).await,
+        (&Method::GET, "/", Some(session), _) => web.home(&session).await,
+        (&Method::GET, _, Some(session), Some((name, page))) => {
+            web.repo_page(&session, &name, page).await
+        }
         _ => not_found(),
     };
     let headers = response.headers_mut();
@@ -234,7 +271,7 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
     );
     headers.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static(if path == "/oauth/callback" {
+        HeaderValue::from_static(if callback_path {
             "no-referrer"
         } else {
             "same-origin"
@@ -392,6 +429,7 @@ impl Web {
             Session {
                 token: token.access_token,
                 login: viewer.login,
+                csrf: random_id()?,
                 expires,
                 access: Mutex::default(),
             },
@@ -442,23 +480,92 @@ impl Web {
         view::home(&session.login, &repos)
     }
 
-    async fn repo_page(&self, session: &Session, path: &str) -> Response {
-        let Some((name, page)) = parse_path(path) else {
-            return not_found();
-        };
-        if !self.readable(session, &name).await {
+    async fn repo_page(&self, session: &Session, name: &RepoName, page: RepoPage) -> Response {
+        if !self.readable(session, name).await {
             return not_found();
         }
-        let Some(repo) = self.snapshots.read().unwrap().get(&name).cloned() else {
+        let Some(repo) = self.snapshots.read().unwrap().get(name).cloned() else {
             return not_found();
         };
         match page {
-            RepoPage::Queue => view::repo(&session.login, &name, &repo),
-            RepoPage::History => view::history(&session.login, &name, &repo),
+            RepoPage::Queue => {
+                let csrf = (repo.entries.len() > 1 && self.admin(session, name).await)
+                    .then_some(session.csrf.as_str());
+                view::repo(&session.login, name, &repo, csrf)
+            }
+            RepoPage::History => view::history(&session.login, name, &repo),
             RepoPage::Pull(number) => {
-                view::pull(&session.login, &name, &repo, number, crate::queue::now())
+                view::pull(&session.login, name, &repo, number, crate::queue::now())
+            }
+            RepoPage::Jump(_) => not_found(),
+        }
+    }
+
+    async fn admin(&self, session: &Session, name: &RepoName) -> bool {
+        let Ok(response) = self
+            .client
+            .get(repo_url(&self.gitea, name))
+            .bearer_auth(&session.token)
+            .send()
+            .await
+        else {
+            return false;
+        };
+        response.status() == StatusCode::OK
+            && response
+                .json::<Repo>()
+                .await
+                .is_ok_and(|repo| repo.permissions.admin)
+            && Instant::now() < session.expires
+    }
+
+    async fn jump(
+        &self,
+        session: &Session,
+        name: RepoName,
+        number: u64,
+        request: Request,
+    ) -> Response {
+        if !self.readable(session, &name).await
+            || !self.snapshots.read().unwrap().contains_key(&name)
+            || !self.admin(session, &name).await
+        {
+            return not_found();
+        }
+        let origin = self.oauth.public_url.origin().ascii_serialization();
+        if request
+            .headers()
+            .get_all(header::ORIGIN)
+            .iter()
+            .any(|value| value.as_bytes() != origin.as_bytes())
+            || !Form::<JumpForm>::from_request(request, &())
+                .await
+                .is_ok_and(|form| session.valid_csrf(form.csrf.as_deref()))
+        {
+            return error(StatusCode::FORBIDDEN, "Invalid move request.");
+        }
+        let (reply, result) = oneshot::channel();
+        let location = format!("/{name}");
+        if self
+            .jumps
+            .try_send(Jump {
+                repo: name,
+                number,
+                user: session.login.clone(),
+                reply,
+            })
+            .is_ok()
+        {
+            match result.await {
+                Ok(JumpResult::Done) => return Redirect::to(&location).into_response(),
+                Ok(JumpResult::NotFound) => return not_found(),
+                Ok(JumpResult::Failed) | Err(_) => {}
             }
         }
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not move PR. Try again later.",
+        )
     }
 }
 
@@ -467,6 +574,7 @@ enum RepoPage {
     Queue,
     History,
     Pull(u64),
+    Jump(u64),
 }
 
 fn parse_path(path: &str) -> Option<(RepoName, RepoPage)> {
@@ -476,12 +584,17 @@ fn parse_path(path: &str) -> Option<(RepoName, RepoPage)> {
     let page = match parts.next() {
         None => RepoPage::Queue,
         Some("history") if parts.next().is_none() => RepoPage::History,
-        Some("pulls") => {
+        Some(route @ ("pulls" | "jump")) => {
             let number = parts.next()?;
             if !number.bytes().all(|b| b.is_ascii_digit()) || parts.next().is_some() {
                 return None;
             }
-            RepoPage::Pull(number.parse::<std::num::NonZeroU64>().ok()?.get())
+            let number = number.parse::<std::num::NonZeroU64>().ok()?.get();
+            if route == "jump" {
+                RepoPage::Jump(number)
+            } else {
+                RepoPage::Pull(number)
+            }
         }
         _ => return None,
     };
@@ -529,6 +642,69 @@ fn not_found() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session(csrf: String) -> Session {
+        Session {
+            token: "test".into(),
+            login: "test".into(),
+            csrf,
+            expires: Instant::now() + SESSION_TTL,
+            access: Mutex::default(),
+        }
+    }
+
+    #[test]
+    fn csrf_requires_the_current_sessions_token() {
+        let csrf = random_id().unwrap();
+        let viewer = session(csrf.clone());
+        let other = session(random_id().unwrap());
+        let wrong = format!(
+            "{}{}",
+            if csrf.starts_with('A') { 'B' } else { 'A' },
+            &csrf[1..]
+        );
+        assert!(viewer.valid_csrf(Some(&csrf)));
+        assert!(!viewer.valid_csrf(Some(&wrong)));
+        assert!(!viewer.valid_csrf(None));
+        assert!(!viewer.valid_csrf(Some(&other.csrf)));
+    }
+
+    #[tokio::test]
+    async fn get_on_the_jump_route_is_rejected() {
+        let (jumps, mut requests) = mpsc::channel(1);
+        let web = Web::new(
+            Url::parse("https://git.example.test").unwrap(),
+            OAuth {
+                public_url: Url::parse("https://queue.example.test").unwrap(),
+                client_id: "test".into(),
+                client_secret: "test".into(),
+            },
+            Snapshots::default(),
+            jumps,
+        )
+        .unwrap();
+        let id = random_id().unwrap();
+        web.auth
+            .lock()
+            .unwrap()
+            .sessions
+            .insert(id.clone(), Arc::new(session(random_id().unwrap())));
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri("/owner/repo/jump/2")
+            .header(header::COOKIE, format!("{}={id}", web.cookies.session))
+            .body(Body::empty())
+            .unwrap();
+        let web = Arc::new(web);
+        assert_eq!(
+            handle(State(web.clone()), request).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+    }
 
     #[test]
     fn pkce_rfc_7636_appendix_b() {
@@ -579,6 +755,10 @@ mod tests {
             parse_path("/owner/repo/history").unwrap().1,
             RepoPage::History
         );
+        assert_eq!(
+            parse_path("/owner/repo/jump/42").unwrap().1,
+            RepoPage::Jump(42)
+        );
         for path in [
             "/owner/..",
             "/owner/%2f",
@@ -587,6 +767,9 @@ mod tests {
             "/owner/repo/pulls/+1",
             "/owner/repo/pulls/1/extra",
             "/owner/repo/history/extra",
+            "/owner/repo/jump/0",
+            "/owner/repo/jump/+1",
+            "/owner/repo/jump/1/extra",
         ] {
             assert!(parse_path(path).is_none(), "{path}");
         }
