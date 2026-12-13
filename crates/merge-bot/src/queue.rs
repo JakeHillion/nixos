@@ -15,10 +15,18 @@ pub struct Entry {
     pub strategy: Strategy,
     pub command: u64,
     pub built: Option<Built>,
-    #[serde(default)]
-    pub queued_at: Option<u64>,
+    #[serde(flatten)]
+    pub journey: Journey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<PrInfo>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Journey {
+    pub requested_at: Option<u64>,
+    pub queued_at: Option<u64>,
+    pub position: Option<usize>,
+    pub head_checks: Option<CheckReport>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -45,6 +53,87 @@ pub struct Built {
     /// Unix time the queue commit was built, when its checks were first expected.
     #[serde(default)]
     pub at: Option<u64>,
+    pub checks: Option<CheckReport>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CheckReport {
+    pub sha: String,
+    pub at: u64,
+    pub state: CheckState,
+    pub statuses: Vec<CheckStatus>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckState {
+    Pending,
+    Passed,
+    Failed,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CheckStatus {
+    pub status: Status,
+    pub started_at: Option<u64>,
+}
+
+impl CheckReport {
+    pub fn new(sha: &str, check: &Check, statuses: &[Status], at: u64) -> Self {
+        let mut contexts = BTreeMap::<_, Vec<_>>::new();
+        for status in statuses {
+            contexts.entry(&status.context).or_default().push(status);
+        }
+        let statuses = contexts
+            .into_values()
+            .map(|mut history| {
+                history.sort_unstable_by_key(|s| std::cmp::Reverse(s.id));
+                let latest = history[0];
+                // Gitea appends statuses; only use pending updates from this attempt.
+                let started_at = history[1..]
+                    .iter()
+                    .take_while(|s| is_running(&s.status))
+                    .filter_map(|s| timestamp(&s.created_at))
+                    .chain(
+                        is_running(&latest.status)
+                            .then(|| timestamp(&latest.created_at))
+                            .flatten(),
+                    )
+                    .min();
+                CheckStatus {
+                    status: latest.clone(),
+                    started_at,
+                }
+            })
+            .collect();
+        Self {
+            sha: sha.to_owned(),
+            at,
+            state: match check {
+                Check::Passed => CheckState::Passed,
+                Check::Failed(_) => CheckState::Failed,
+                _ => CheckState::Pending,
+            },
+            statuses,
+            missing: match check {
+                Check::Missing(contexts) => contexts.clone(),
+                _ => Vec::new(),
+            },
+        }
+    }
+}
+
+pub fn is_running(status: &str) -> bool {
+    matches!(status, "pending" | "running")
+}
+
+pub fn timestamp(value: &Option<String>) -> Option<u64> {
+    chrono::DateTime::parse_from_rfc3339(value.as_deref()?)
+        .ok()?
+        .timestamp()
+        .try_into()
+        .ok()
 }
 
 #[derive(Debug, PartialEq, Eq)]
