@@ -1,6 +1,6 @@
 use crate::engine::{Applied, Pull, Strategy};
 use crate::gitea::{
-    Api, CombinedStatus, Comment, PullRequest, Repo, RepoName, Status, User, append,
+    Api, Branch, CombinedStatus, Comment, PullRequest, Repo, RepoName, Status, User, append,
 };
 use crate::policy::{self, Config, Rules};
 use crate::queue::{self, Action, Built, Check, Entry, Failure};
@@ -720,6 +720,12 @@ impl Poll<'_> {
                 "Gitea marked PR merged with an unexpected commit"
             );
         }
+        // Gitea skips its own delete-after-merge for manually merged PRs.
+        if repo.default_delete_branch_after_merge
+            && let Err(error) = self.delete_branch(repo, &pr).await
+        {
+            tracing::warn!(repo = %self.name, pr = number, branch = pr.head.branch, error = %format!("{error:#}"), "cannot delete PR branch");
+        }
         self.state.notice = Some(self.notice(
             number,
             &Ack::Remove {
@@ -738,6 +744,23 @@ impl Poll<'_> {
         self.state.pending = None;
         self.save()?;
         self.flush().await
+    }
+
+    async fn delete_branch(&self, repo: &Repo, pr: &PullRequest) -> Result<()> {
+        let url = self.api().repo(self.name, &["branches", &pr.head.branch]);
+        let Some(branch) = self.api().optional::<Branch>(url.clone()).await? else {
+            return Ok(());
+        };
+        let mut pulls = self.api().repo(self.name, &["pulls"]);
+        pulls.query_pairs_mut().append_pair("state", "open");
+        let open: Vec<PullRequest> = self.api().list(pulls).await?;
+        if let Err(reason) = policy::check_branch_deletion(repo, pr, &branch, &open) {
+            tracing::info!(repo = %self.name, branch = pr.head.branch, %reason, "kept PR branch");
+            return Ok(());
+        }
+        self.api().delete(url).await?;
+        tracing::info!(repo = %self.name, branch = pr.head.branch, "deleted PR branch");
+        Ok(())
     }
 }
 

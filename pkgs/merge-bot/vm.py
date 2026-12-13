@@ -236,6 +236,7 @@ def landed(number, sha):
         and pr["merged"]
         and pr["merge_commit_sha"] == sha
     ), pr
+    assert not branch(pr["head"]["ref"]), pr
 
 
 def refused(number, reason, strategy="rebase", user="alice"):
@@ -575,6 +576,7 @@ def setup():
         body={
             "allow_manual_merge": True,
             "autodetect_manual_merge": False,
+            "default_delete_branch_after_merge": True,
             "allow_merge_commits": False,
             "allow_rebase": False,
             "allow_rebase_explicit": False,
