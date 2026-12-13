@@ -63,8 +63,11 @@ part of the deployment contract.
 
 ### Git and recovery
 
-Rebase strategies require linear PR history. Replayed commits preserve their
-original author, message and `change-id` header, and lose invalidated signatures.
+Rebase strategies replay only non-merge commits. A two-parent merge is skipped
+if a clean merge of its original parents reproduces its tree exactly; other
+merges are rejected rather than risking the loss of merge edits or conflict
+resolutions. Replayed commits preserve their original author, message and
+`change-id` header, and lose invalidated signatures.
 A squash uses the PR poster as author and the oldest PR commit's `change-id`
 (or the oldest commit carrying one if earlier commits lack it); it has no such
 header if none of the PR commits do. Original commits in a merge keep their IDs;
