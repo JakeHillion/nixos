@@ -258,14 +258,14 @@ def absent(sha, file):
     )
 
 
-def status(sha, state):
+def status(sha, state, target_url="https://ci.example.test/result"):
     api(
         f"{REPO}/statuses/{sha}",
         method="POST",
         body={
             "context": "ci/test",
             "state": state,
-            "target_url": "https://ci.example.test/result",
+            "target_url": target_url,
         },
     )
 
@@ -700,7 +700,8 @@ def queue_scenarios():
     tip = queued(first)
     viewer = web_scenarios(first)
     pr_path = f"/admin/queue/pulls/{first}"
-    status(tip, "pending")
+    # Gitea Actions reports run links relative to Gitea.
+    status(tip, "pending", "/admin/queue/actions/runs/1")
     wait_for(
         lambda: b'<span class="name">ci/test</span>'
         in (page := get_web(viewer, pr_path)[1])
@@ -708,7 +709,8 @@ def queue_scenarios():
         "running check in UI",
     )
     assert (
-        b'href="https://ci.example.test/result"' in get_web(viewer, pr_path)[1]
+        f'href="{URL}/admin/queue/actions/runs/1"'.encode()
+        in get_web(viewer, pr_path)[1]
     )
     assert content(tip, "one") == "second"
     status(tip, "success")
