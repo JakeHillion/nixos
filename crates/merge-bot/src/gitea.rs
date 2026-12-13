@@ -155,6 +155,11 @@ impl Api {
         unreachable!()
     }
 
+    pub async fn delete(&self, url: Url) -> Result<()> {
+        self.request(Method::DELETE, url, None).await?;
+        Ok(())
+    }
+
     pub async fn post(&self, url: Url, body: Value) -> Result<()> {
         let label = format!("POST {}", url.path());
         self.request(Method::POST, url, Some(body))
@@ -181,6 +186,7 @@ pub struct Repo {
     pub archived: bool,
     pub mirror: bool,
     pub allow_manual_merge: bool,
+    pub default_delete_branch_after_merge: bool,
     pub permissions: Permissions,
 }
 
@@ -195,6 +201,12 @@ pub struct Branch {
     pub protected: bool,
     pub effective_branch_protection_name: String,
     pub user_can_merge: bool,
+    pub commit: BranchCommit,
+}
+
+#[derive(Deserialize)]
+pub struct BranchCommit {
+    pub id: String,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +241,7 @@ pub struct PrRef {
     pub sha: String,
     #[serde(rename = "ref")]
     pub branch: String,
+    pub repo_id: u64,
 }
 
 #[derive(Deserialize)]
