@@ -3,7 +3,6 @@
 {
   imports = [
     ./acme-dns-api
-    ./async-coder
     ./authoritative_dns.nix
     ./awtrix-octopus-agile
     ./buildbot-nix-master.nix

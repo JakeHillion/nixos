@@ -18,7 +18,7 @@
       radicale = 401;
       homebox = 402;
       firefly-iii = 403;
-      async-coder = 404;
+      # async-coder = 404; # Removed 2026-12-13
       firefly-iii-data-importer = 405;
       personal-agent = 407;
       victorialogs = 408;
@@ -58,7 +58,7 @@
       jellyfin = 216;
       radicale = 401;
       homebox = 402;
-      async-coder = 404;
+      # async-coder = 404; # Removed 2026-12-13
       personal-agent = 407;
       victorialogs = 408;
       etcd = 409;
