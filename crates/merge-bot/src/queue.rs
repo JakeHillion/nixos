@@ -124,7 +124,8 @@ pub fn required_checks(patterns: &[GlobMatcher], statuses: &[Status]) -> Check {
             matched = true;
             match status.status.as_str() {
                 "error" | "failure" => return Check::Failed(failure(status)),
-                "success" => {}
+                // A job its triggers or conditions ruled out; GitHub and Gitea pass these too.
+                "success" | "skipped" => {}
                 _ => passed = false,
             }
         }
@@ -198,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn required_patterns_wait_for_a_match_and_take_latest_status_per_context() {
+    fn required_patterns_wait_for_a_match_pass_skips_and_take_latest_status_per_context() {
         fn status(id: u64, context: &str, status: &str) -> Status {
             Status {
                 id,
@@ -219,7 +220,7 @@ mod tests {
             required_checks(&required, &statuses),
             Check::Missing(vec!["review".into()])
         );
-        statuses.push(status(1, "review", "success"));
+        statuses.push(status(1, "review", "skipped"));
         assert_eq!(required_checks(&required, &statuses), Check::Passed);
         statuses.push(status(3, "ci/tests", "error"));
         assert_eq!(
