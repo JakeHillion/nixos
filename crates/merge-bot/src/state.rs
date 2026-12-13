@@ -9,6 +9,8 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 const MARKER: &str = "merge-bot/v1 ";
+const OPEN: &str = "<!-- ";
+const CLOSE: &str = " -->";
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -31,7 +33,12 @@ impl Ack {
         if comment.user.as_ref()?.id != bot_id || comment.created_at != comment.updated_at {
             return None;
         }
-        serde_json::from_str(comment.body.lines().next()?.strip_prefix(MARKER)?).ok()
+        let line = comment.body.lines().next()?;
+        let json = match line.strip_prefix(OPEN) {
+            Some(hidden) => hidden.strip_suffix(CLOSE)?.strip_prefix(MARKER)?,
+            None => line.strip_prefix(MARKER)?,
+        };
+        serde_json::from_str(json).ok()
     }
 }
 
@@ -45,7 +52,11 @@ impl Notice {
     pub fn new(number: u64, ack: &Ack, text: &str) -> Result<Self> {
         Ok(Self {
             number,
-            body: format!("{MARKER}{}\n\n{text}", serde_json::to_string(ack)?),
+            // serde_json leaves '>' bare, so a title or username could close the HTML comment.
+            body: format!(
+                "{OPEN}{MARKER}{}{CLOSE}\n\n{text}",
+                serde_json::to_string(ack)?.replace('>', "\\u003e")
+            ),
         })
     }
 
@@ -197,6 +208,58 @@ mod tests {
         }"#,
         )
         .unwrap()
+    }
+
+    fn bot_comment(body: &str) -> Comment {
+        serde_json::from_value(serde_json::json!({
+            "id": 7,
+            "user": {"id": 2, "login": "merge-bot"},
+            "body": body,
+            "issue_url": "",
+            "pull_request_url": "",
+            "html_url": "",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap()
+    }
+
+    fn enqueue() -> Ack {
+        let mut entry = old_state().entries.remove(0);
+        entry.username = "a --> b --!> c".into();
+        Ack::Enqueue {
+            entry: Box::new(entry),
+        }
+    }
+
+    #[test]
+    fn notice_hides_its_ack_in_an_html_comment() {
+        let notice = Notice::new(3, &enqueue(), "Queued").unwrap();
+        let (line, text) = notice.body.split_once("\n\n").unwrap();
+        assert!(line.starts_with("<!-- merge-bot/v1 {"));
+        assert!(line.ends_with("} -->"));
+        assert_eq!(line.matches('>').count(), 1);
+        assert_eq!(text, "Queued");
+
+        let comment = bot_comment(&notice.body);
+        assert!(notice.already_sent(&comment, 2));
+        assert!(!notice.already_sent(&comment, 1));
+        let other = Notice::new(3, &Ack::Refuse { command: 1 }, "Queued").unwrap();
+        assert!(!other.already_sent(&comment, 2));
+        let Some(Ack::Enqueue { entry }) = Ack::read(&comment, 2) else {
+            panic!("ack not read back");
+        };
+        assert_eq!(entry.username, "a --> b --!> c");
+    }
+
+    #[test]
+    fn reads_acks_posted_before_they_were_hidden() {
+        let json = serde_json::to_string(&enqueue()).unwrap();
+        let comment = bot_comment(&format!("merge-bot/v1 {json}\n\nQueued"));
+        let Some(Ack::Enqueue { entry }) = Ack::read(&comment, 2) else {
+            panic!("ack not read back");
+        };
+        assert_eq!(entry.username, "a --> b --!> c");
     }
 
     #[test]
