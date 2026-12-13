@@ -71,6 +71,8 @@ let
       "gpt-6-luna"
       "deepseek/deepseek-v4-flash-0731"
       "qwen/qwen4-35b-a3b"
+      "z-ai/glm-5.3"
+      "z-ai/glm-5.3-flash"
     ];
   };
   piModels.providers.llm-proxy = {
@@ -100,6 +102,42 @@ let
         reasoning = true;
         input = [ "text" "image" ];
         compat = { thinkingFormat = "qwen-chat-template"; };
+      }
+      {
+        id = "z-ai/glm-5.3";
+        contextWindow = 1048576;
+        maxTokens = 131072;
+        reasoning = true;
+        input = [ "text" ];
+        compat = { thinkingFormat = "openai"; };
+        # Fireworks rejects disabling thinking on GLM 5.3 ("thinking-only").
+        thinkingLevelMap = {
+          off = null;
+          minimal = null;
+          low = "low";
+          medium = "medium";
+          high = "high";
+          xhigh = "xhigh";
+          max = "max";
+        };
+      }
+      {
+        id = "z-ai/glm-5.3-flash";
+        contextWindow = 1048576;
+        maxTokens = 131072;
+        reasoning = true;
+        input = [ "text" "image" ];
+        compat = { thinkingFormat = "openai"; };
+        # Fireworks rejects disabling thinking on GLM 5.3 ("thinking-only").
+        thinkingLevelMap = {
+          off = null;
+          minimal = null;
+          low = "low";
+          medium = "medium";
+          high = "high";
+          xhigh = "xhigh";
+          max = "max";
+        };
       }
     ];
   };
