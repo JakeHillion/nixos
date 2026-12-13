@@ -193,8 +193,6 @@ pub struct Repo {
 #[derive(Deserialize)]
 pub struct Permissions {
     pub push: bool,
-    #[serde(default)]
-    pub admin: bool,
 }
 
 #[derive(Deserialize)]

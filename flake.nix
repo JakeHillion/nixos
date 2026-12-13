@@ -285,7 +285,11 @@
               lib = nixpkgs.lib;
               root = ./.;
             };
-          };
+          }
+          # Every package's passthru.tests, as nixpkgs CI runs them.
+          // nixpkgs.lib.concatMapAttrs
+            (name: pkg: nixpkgs.lib.mapAttrs' (test: drv: nixpkgs.lib.nameValuePair "${name}-${test}" drv) (pkg.passthru.tests or { }))
+            self.packages.${system};
 
           # App to auto-generate all snapshots: `nix run .#generate-snapshots`
           apps.generate-snapshots = {

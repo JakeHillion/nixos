@@ -575,14 +575,7 @@ def setup():
         "--admin",
         "--must-change-password=false",
     )
-    for name in (
-        "merge-bot",
-        "alice",
-        "bob",
-        "reader",
-        "outsider",
-        "maintainer",
-    ):
+    for name in ("merge-bot", "alice", "bob", "reader", "outsider"):
         api(
             "/admin/users",
             method="POST",
@@ -640,7 +633,6 @@ def setup():
     )
     for user, permission in (
         ("merge-bot", "admin"),
-        ("maintainer", "admin"),
         ("alice", "write"),
         ("bob", "write"),
         ("reader", "read"),
@@ -857,84 +849,6 @@ def queue_scenarios():
     status(sa, "success")
     landed(a, sa)
     assert branch("main") == sa and content(sa, "four") == "a"
-    drained()
-
-    jump_scenario(viewer)
-
-
-def jump_scenario(reader):
-    print(
-        "Web: a repository admin moves the third PR to the front", flush=True
-    )
-    repo = "/admin/queue"
-    main = branch("main")
-    a, b, c = [make_pr([(f"jump-{letter}", letter)])[0] for letter in "abc"]
-    for number in (a, b, c):
-        command(number, "rebase")
-    old = [queued(n) for n in (a, b, c)]
-
-    admin, _ = login("maintainer")
-    route = f"{repo}/jump/{c}"
-
-    def move_fields():
-        code, body = get_web(admin, repo)
-        assert code == 200
-        return dict(Forms(body).forms).get(route)
-
-    fields = wait_for(move_fields, "admin move form on the third PR")
-    assert fields["csrf"]
-    code, body = get_web(reader, repo)
-    assert code == 200 and b"Move to front" not in body
-    missing = get_web(reader, "/admin/doesnotexist")
-    assert missing[0] == 404
-    data = urlencode(fields).encode()
-    assert get_web(reader, route, data=data) == missing
-    assert get_web(admin, route) == missing
-    assert get_web(admin, "/admin/doesnotexist/jump/1", data=data) == missing
-    outsider, _ = login("outsider")
-    assert get_web(outsider, route, data=data) == missing
-    assert get_web(admin, route, data=b"")[0] == 403
-    assert get_web(admin, route, data=b"csrf=wrong")[0] == 403
-    assert get_web(admin, route, data=data, headers={"Origin": URL})[0] == 403
-    assert [branch(f"merge-queue/{n}") for n in (a, b, c)] == old
-
-    code, headers, body = open_page(
-        admin, WEB + route, data=data, headers={"Origin": WEB}
-    )
-    assert code == 303 and headers["Location"] == repo, (code, body)
-    sa, sb, sc = [queued(n, sha) for n, sha in zip((a, b, c), old)]
-    assert observe(sc, "rev-parse", f"{sc}^") == main
-    assert observe(sa, "rev-parse", f"{sa}^") == sc
-    assert observe(sb, "rev-parse", f"{sb}^") == sa
-    assert content(sc, "jump-c") == "c"
-    absent(sc, "jump-a")
-    absent(sc, "jump-b")
-    text = "Moved to the front of the merge queue by maintainer."
-    notice = render(comment(c, text))
-    assert text in notice and "merge-bot/v1" not in notice
-    pull_page = f"{repo}/pulls/{c}"
-    step = b"Moved to the front by maintainer"
-    wait_for(
-        lambda: step in get_web(reader, pull_page)[1], "move in PR journey"
-    )
-
-    status(sc, "success")
-    landed(c, sc)
-    assert (
-        branch("main") == sc
-        and not pull(a)["merged"]
-        and not pull(b)["merged"]
-    )
-    wait_for(
-        lambda: step in (page := get_web(reader, pull_page)[1])
-        and b"Landed on main as" in page,
-        "move retained in landed PR journey",
-    )
-    status(sa, "success")
-    landed(a, sa)
-    status(sb, "success")
-    landed(b, sb)
-    assert branch("main") == sb
     drained()
 
 

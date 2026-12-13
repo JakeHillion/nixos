@@ -67,7 +67,6 @@ ul.queue{margin-top:.75rem}
 .entry{flex:1 1 14rem;min-width:0}
 .entry .meta,.entry-side .meta{margin-top:.15rem}
 .entry-side{flex:none;margin-left:auto;text-align:right}
-.entry-side form{margin:.5rem 0 0}
 ul.checks{display:flex;flex-wrap:wrap;gap:.4rem .5rem;flex:1 1 100%;margin-left:3rem;margin-top:.35rem}
 .chip{display:inline-flex;align-items:center;gap:.45rem;border:1px solid var(--border);border-radius:1rem;background:var(--chip);padding:.3rem .75rem;font-size:.8125rem;color:var(--text);text-decoration:none}
 .chip .name{font-weight:500;overflow-wrap:anywhere}
@@ -236,7 +235,7 @@ pub(super) fn home(login: &str, repos: &[(RepoName, Arc<RepoView>)]) -> Response
     let mut content = String::new();
     let now = queue::now();
     for (name, repo) in repos {
-        repo_box(&mut content, name, repo, true, now, None);
+        repo_box(&mut content, name, repo, true, now);
     }
     if content.is_empty() {
         content.push_str("<p>No merge queues available.</p>");
@@ -244,9 +243,9 @@ pub(super) fn home(login: &str, repos: &[(RepoName, Arc<RepoView>)]) -> Response
     page(Some(login), true, &content)
 }
 
-pub(super) fn repo(login: &str, name: &RepoName, repo: &RepoView, csrf: Option<&str>) -> Response {
+pub(super) fn repo(login: &str, name: &RepoName, repo: &RepoView) -> Response {
     let mut content = String::new();
-    repo_box(&mut content, name, repo, false, queue::now(), csrf);
+    repo_box(&mut content, name, repo, false, queue::now());
     page(Some(login), true, &content)
 }
 
@@ -328,14 +327,7 @@ fn page(login: Option<&str>, refresh: bool, content: &str) -> Response {
     .into_response()
 }
 
-fn repo_box(
-    out: &mut String,
-    name: &RepoName,
-    repo: &RepoView,
-    compact: bool,
-    now: u64,
-    csrf: Option<&str>,
-) {
+fn repo_box(out: &mut String, name: &RepoName, repo: &RepoView, compact: bool, now: u64) {
     let heading = format!("{} into {}", escape(&repo.full_name), escape(&repo.branch));
     let mut meta = if repo.entries.is_empty() {
         "Queue empty".into()
@@ -370,7 +362,7 @@ fn repo_box(
     if !repo.is_idle() {
         out.push_str(r#"<ul class="queue">"#);
         for (index, estimate) in estimates.into_iter().enumerate() {
-            queue_row(out, name, repo, index, estimate, now, csrf);
+            queue_row(out, name, repo, index, estimate, now);
         }
         if !repo.waiting.is_empty() && (!compact || !repo.entries.is_empty()) {
             out.push_str(r#"<li class="divider"><strong>Waiting for PR checks</strong> <span class="meta">· joins the back of the queue once its checks pass</span></li>"#);
@@ -428,21 +420,14 @@ fn queue_row(
     index: usize,
     estimate: u64,
     now: u64,
-    csrf: Option<&str>,
 ) {
     let entry = &repo.entries[index];
     let checks = build_checks(entry.built.as_ref());
     let (class, label) = queue_status(repo, index);
     let built_at = entry.built.as_ref().and_then(|b| b.at);
-    write!(out, r#"<li><span class="pos">{}</span>{}<div class="entry-side">{}<div class="meta">Est. lands in {}</div>"#,
-        index + 1, active_title(name, entry, entry.journey.queued_at, now), status(class, &label), duration(estimate - now)).unwrap();
-    if index != 0
-        && let Some(csrf) = csrf
-    {
-        write!(out, r#"<form action="/{name}/jump/{}" method="post"><input type="hidden" name="csrf" value="{}"><button type="submit" class="btn btn-outline">Move to front</button></form>"#,
-            entry.number, escape(csrf)).unwrap();
-    }
-    write!(out, "</div>{}</li>", chips(checks, built_at, now)).unwrap();
+    write!(out, r#"<li><span class="pos">{}</span>{}<div class="entry-side">{}<div class="meta">Est. lands in {}</div></div>{}</li>"#,
+        index + 1, active_title(name, entry, entry.journey.queued_at, now), status(class, &label),
+        duration(estimate - now), chips(checks, built_at, now)).unwrap();
 }
 
 fn queue_status(repo: &RepoView, index: usize) -> (&'static str, String) {
@@ -822,16 +807,6 @@ impl<'a> Attempt<'a> {
                 &chips(Some(report), None, end),
             );
         }
-        for moved in &self.journey.moves {
-            step(
-                out,
-                "waiting",
-                Some(moved.at),
-                &format!("Moved to the front by {}", escape(&moved.user)),
-                "",
-                "",
-            );
-        }
         self.render_build(out, name, repo, number, now);
         if let Stage::Finished(event) = self.stage {
             let (class, label) = outcome_label(event.outcome);
@@ -1151,7 +1126,7 @@ mod tests {
         ));
         repo.waiting.push(waiting);
         let mut rendered = String::new();
-        repo_box(&mut rendered, &name, &repo, false, now, None);
+        repo_box(&mut rendered, &name, &repo, false, now);
         assert!(rendered.contains("1 queued · 2 waiting for PR checks"));
         let (queue, waiting) = rendered.split_once(r#"<li class="divider">"#).unwrap();
         assert!(queue.contains("queued 1 min ago"));
@@ -1163,32 +1138,6 @@ mod tests {
         assert!(waiting.contains("ci&lt;&amp;&gt;") && waiting.contains("?x=1&amp;y=2"));
         assert!(queue.contains("&lt;script&gt;"));
         assert!(!rendered.contains("javascript:"));
-    }
-
-    #[test]
-    fn only_admins_can_see_move_buttons_and_only_on_queued_rows_after_the_first() {
-        let name = RepoName::parse("owner/repo").unwrap();
-        let mut repo = repo_view();
-        repo.entries = (1..=3).map(|n| entry(n, 60)).collect();
-        repo.waiting.push(entry(4, 120));
-        let mut html = String::new();
-        repo_box(&mut html, &name, &repo, false, 180, Some("admin-token"));
-        assert_eq!(html.matches("Move to front").count(), 2);
-        for n in [2, 3] {
-            assert!(html.contains(&format!(r#"action="/owner/repo/jump/{n}" method="post""#)));
-        }
-        for n in [1, 4] {
-            assert!(!html.contains(&format!("/owner/repo/jump/{n}")));
-        }
-        assert_eq!(
-            html.matches(r#"type="hidden" name="csrf" value="admin-token""#)
-                .count(),
-            2
-        );
-        html.clear();
-        repo_box(&mut html, &name, &repo, false, 180, None);
-        assert!(!html.contains("Move to front"));
-        assert!(!html.contains("/jump/"));
     }
 
     #[test]
@@ -1213,7 +1162,7 @@ mod tests {
             event(4, "cancelled", now - 600, "Cancelled by <bob>"),
         ];
         let mut page = String::new();
-        repo_box(&mut page, &name, &repo, false, now, None);
+        repo_box(&mut page, &name, &repo, false, now);
         assert!(page.find("Cancelled</span>").unwrap() < page.find("Landed</span>").unwrap());
         assert!(page.find("Landed</span>").unwrap() < page.find("Turned away</span>").unwrap());
         assert!(page.contains("28 min ago · never queued"));
@@ -1222,7 +1171,7 @@ mod tests {
         assert!(!page.contains("Old reason"));
         assert!(page.contains("/owner/repo/history"));
         page.clear();
-        repo_box(&mut page, &name, &repo, true, now, None);
+        repo_box(&mut page, &name, &repo, true, now);
         for label in ["1 landed", "1 turned away", "1 cancelled"] {
             assert!(page.contains(label));
         }

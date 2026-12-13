@@ -106,9 +106,9 @@ in
       };
     };
 
-    # Patch buildbot-nix so eval warnings don't block PRs requiring
-    # buildbot/nix-eval, and so every merge-queue branch push is built. Re-call
-    # the upstream package definition to avoid a self-loop on the option default.
+    # Patch buildbot-nix to pass warningAsSuccess=True to GiteaStatusPush so
+    # eval warnings don't block PRs requiring buildbot/nix-eval. Re-call the
+    # upstream package definition to avoid a self-loop on the option default.
     services.buildbot-nix.packages.buildbot-nix =
       let
         inherit (config.services.buildbot-nix.packages) python buildbot-gitea;
@@ -119,10 +119,7 @@ in
       upstream.overrideAttrs (old: {
         src = pkgs.applyPatches {
           inherit (old) src;
-          patches = [
-            ../../patches/buildbot-nix/gitea-warning-as-success.patch
-            ../../patches/buildbot-nix/merge-queue-scheduler.patch
-          ];
+          patches = [ ../../patches/buildbot-nix/gitea-warning-as-success.patch ];
         };
       });
 
@@ -143,6 +140,10 @@ in
         webhookSecretFile = config.age.secrets."buildbot-nix/gitea-webhook-secret".path;
         tokenFile = config.age.secrets."buildbot-nix/gitea-token".path;
         topic = cfg.topic;
+      };
+      branches.merge-queue = {
+        matchGlob = "merge-queue/*";
+        registerGCRoots = false;
       };
     };
 

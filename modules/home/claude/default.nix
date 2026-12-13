@@ -39,6 +39,8 @@ let
 
   claudeSettings = {
     remoteControlAtStartup = false;
+    agentPushNotifEnabled = false;
+    inputNeededNotifEnabled = false;
     # The automatic TTL drops to 5 minutes in usage overage, and idle
     # compaction only arms with a 1-hour cache.
     promptCacheTtl = "1h";

@@ -27,14 +27,6 @@ pub struct Journey {
     pub queued_at: Option<u64>,
     pub position: Option<usize>,
     pub head_checks: Option<CheckReport>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub moves: Vec<QueueMove>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct QueueMove {
-    pub at: u64,
-    pub user: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

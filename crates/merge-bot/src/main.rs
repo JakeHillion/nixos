@@ -1,12 +1,12 @@
 use anyhow::{Context, Result, bail, ensure};
 use merge_bot::{
-    bot::{Bot, Jump, JumpResult},
+    bot::Bot,
     gitea::{Api, RepoName, User},
     web::{self, OAuth, Snapshots},
 };
 use reqwest::Url;
 use std::{collections::BTreeSet, fs::OpenOptions, net::SocketAddr, path::PathBuf, time::Duration};
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::net::TcpListener;
 
 struct WebArgs {
     listen: SocketAddr,
@@ -140,7 +140,6 @@ async fn main() -> Result<()> {
         public_url: None,
         snapshots: None,
     };
-    let (jumps, requests) = mpsc::channel(16);
     if let Some(web) = args.web {
         let client_secret = std::fs::read_to_string(web.client_secret_file)
             .context("read OAuth client secret file")?;
@@ -161,29 +160,17 @@ async fn main() -> Result<()> {
             client_id: web.client_id,
             client_secret,
         };
-        let server = tokio::spawn(web::serve(
-            listener,
-            bot.api.base.clone(),
-            oauth,
-            snapshots,
-            jumps,
-        ));
+        let server = tokio::spawn(web::serve(listener, bot.api.base.clone(), oauth, snapshots));
         tokio::select! {
             result = server => result.context("web UI server task")?,
-            result = poll(&bot, args.repos, args.interval, requests) => result,
+            result = poll(&bot, args.repos, args.interval) => result,
         }
     } else {
-        drop(jumps);
-        poll(&bot, args.repos, args.interval, requests).await
+        poll(&bot, args.repos, args.interval).await
     }
 }
 
-async fn poll(
-    bot: &Bot,
-    mut repos: BTreeSet<RepoName>,
-    interval: Duration,
-    mut requests: mpsc::Receiver<Jump>,
-) -> Result<()> {
+async fn poll(bot: &Bot, mut repos: BTreeSet<RepoName>, interval: Duration) -> Result<()> {
     let discover = repos.is_empty();
     if !discover {
         log_repos(&repos);
@@ -211,51 +198,12 @@ async fn poll(
             }
         }
         for repo in &repos {
-            if let Ok(jump) = requests.try_recv() {
-                apply_jump(bot, &repos, jump).await;
+            if let Err(error) = bot.poll(repo).await {
+                tracing::warn!(%repo, error = %format!("{error:#}"), "repository poll failed");
             }
-            poll_repo(bot, repo).await;
         }
         n = (n + 1) % 10;
-        let delay = tokio::time::sleep(interval);
-        tokio::pin!(delay);
-        loop {
-            tokio::select! {
-                _ = &mut delay => break,
-                Some(jump) = requests.recv() => apply_jump(bot, &repos, jump).await,
-            }
-        }
-    }
-}
-
-async fn apply_jump(bot: &Bot, repos: &BTreeSet<RepoName>, jump: Jump) {
-    let Jump {
-        repo,
-        number,
-        user,
-        reply,
-    } = jump;
-    if !repos.contains(&repo) {
-        let _ = reply.send(JumpResult::NotFound);
-        return;
-    }
-    match bot.jump(&repo, number, user).await {
-        Ok(moved) => {
-            let _ = reply.send(JumpResult::Done);
-            if moved {
-                poll_repo(bot, &repo).await;
-            }
-        }
-        Err(error) => {
-            tracing::warn!(%repo, pr = number, error = %format!("{error:#}"), "could not move PR");
-            let _ = reply.send(JumpResult::Failed);
-        }
-    }
-}
-
-async fn poll_repo(bot: &Bot, repo: &RepoName) {
-    if let Err(error) = bot.poll(repo).await {
-        tracing::warn!(%repo, error = %format!("{error:#}"), "repository poll failed");
+        tokio::time::sleep(interval).await;
     }
 }
 

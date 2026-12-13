@@ -86,9 +86,3 @@ acknowledgements still restore queued PRs, but did not record journey details.
 The web UI shows each PR's retained attempts and the last 24 hours of outcomes
 per repository. Full history keeps up to 300 outcomes per repository, including
 those older than 24 hours, and uses the same access check as the queue.
-Repository admins can use **Move to front** on the repository queue page to
-prioritize a queued PR, behind any landing already in progress. The bot rebuilds
-the speculative chain in the new order, posts who moved the PR on Gitea and
-shows the move in the PR's timeline. PRs still waiting for head checks have no
-position to move. The new order is only in `queue.json`: recovery from comments
-restores the original admission order.
