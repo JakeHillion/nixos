@@ -41,13 +41,21 @@ impl std::fmt::Display for RepoName {
     }
 }
 
-fn append(base: &Url, parts: &[&str]) -> Url {
+pub fn append(base: &Url, parts: &[&str]) -> Url {
     let mut url = base.clone();
     url.path_segments_mut()
         .expect("validated URL")
         .pop_if_empty()
         .extend(parts);
     url
+}
+
+pub fn api_url(base: &Url, parts: &[&str]) -> Url {
+    append(&append(base, &["api", "v1"]), parts)
+}
+
+pub fn repo_url(base: &Url, name: &RepoName) -> Url {
+    api_url(base, &["repos", &name.owner, &name.name])
 }
 
 pub struct Api {
@@ -75,11 +83,11 @@ impl Api {
     }
 
     pub fn url(&self, parts: &[&str]) -> Url {
-        append(&append(&self.base, &["api", "v1"]), parts)
+        api_url(&self.base, parts)
     }
 
     pub fn repo(&self, name: &RepoName, parts: &[&str]) -> Url {
-        append(&self.url(&["repos", &name.owner, &name.name]), parts)
+        append(&repo_url(&self.base, name), parts)
     }
 
     async fn request(
@@ -196,6 +204,8 @@ pub struct PullRequest {
     pub draft: bool,
     pub mergeable: bool,
     pub title: String,
+    #[serde(default)]
+    pub html_url: String,
     pub body: String,
     pub base: PrRef,
     pub head: PrRef,
@@ -289,13 +299,15 @@ pub struct CombinedStatus {
     pub total_count: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct Status {
     pub id: u64,
     pub context: String,
     pub status: String,
     #[serde(default)]
     pub target_url: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Deserialize)]

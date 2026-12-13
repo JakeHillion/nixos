@@ -1,13 +1,25 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import time
+from html.parser import HTMLParser
+from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.request import (
+    HTTPCookieProcessor,
+    HTTPRedirectHandler,
+    Request,
+    build_opener,
+    urlopen,
+)
 
 URL = "http://127.0.0.1:3000"
+WEB = "http://127.0.0.1:8097"
+CALLBACK = WEB + "/oauth/callback"
 REPO = "/repos/admin/queue"
 PASSWORD = "vm-test-password"
 
@@ -257,6 +269,241 @@ def status(sha, state):
     )
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Forms(HTMLParser):
+    def __init__(self, body):
+        super().__init__()
+        self.forms = []
+        self.fields = None
+        self.feed(body.decode())
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form" and attrs.get("method", "").lower() == "post":
+            self.fields = {}
+            self.forms.append((attrs.get("action", ""), self.fields))
+        if tag == "input" and self.fields is not None and "name" in attrs:
+            self.fields[attrs["name"]] = attrs.get("value", "")
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.fields = None
+
+
+def open_page(browser, url, *, headers=None, data=None):
+    req = Request(url, headers=headers or {}, data=data)
+    try:
+        response = browser.open(req, timeout=10)
+    except HTTPError as error:
+        response = error
+    with response:
+        return response.code, response.headers, response.read()
+
+
+def get_web(browser, path="/", **kwargs):
+    code, _, body = open_page(browser, WEB + path, **kwargs)
+    return code, body
+
+
+def start_login(browser):
+    code, headers, _ = open_page(browser, WEB + "/login")
+    assert code == 303
+    cookie = headers["Set-Cookie"]
+    assert all(
+        flag in cookie for flag in ("HttpOnly", "SameSite=Lax", "Path=/")
+    )
+    assert "Secure" not in cookie
+    url = headers["Location"]
+    assert url.split("?")[0] == URL + "/login/oauth/authorize"
+    query = parse_qs(urlsplit(url).query)
+    assert query["response_type"] == ["code"]
+    assert query["redirect_uri"] == [CALLBACK]
+    assert query["scope"] == ["read:repository read:user"]
+    assert query["code_challenge_method"] == ["S256"]
+    assert (
+        len(query["state"][0]) >= 22 and len(query["code_challenge"][0]) == 43
+    )
+    return url, query["state"][0], cookie.split(";", 1)[0]
+
+
+def authorize(browser, url, user):
+    headers = {"Sec-Fetch-Site": "same-origin"}
+    data = None
+    for _ in range(12):
+        if url.split("?")[0] == CALLBACK:
+            return url
+        assert url.startswith(URL + "/"), "unexpected OAuth redirect"
+        code, response_headers, body = open_page(
+            browser, url, headers=headers, data=data
+        )
+        if code in (302, 303):
+            url = urljoin(url, response_headers["Location"])
+            data = None
+            continue
+        assert code == 200, f"unexpected Gitea OAuth HTML status: {code}"
+        for action, fields in Forms(body).forms:
+            if "user_name" in fields and "password" in fields:
+                fields.update(user_name=user, password=PASSWORD)
+            elif urlsplit(action).path == "/login/oauth/grant":
+                fields["granted"] = "true"
+            else:
+                continue
+            # Older Gitea forms carry a hidden CSRF token; newer versions check the origin.
+            headers.update(Origin=URL, Referer=url)
+            url = urljoin(url, action)
+            data = urlencode(fields).encode()
+            break
+        else:
+            raise AssertionError(
+                "Gitea did not present a login or OAuth consent form"
+            )
+    raise AssertionError("Gitea OAuth did not reach the bot callback")
+
+
+def login(user):
+    jar = CookieJar()
+    browser = build_opener(HTTPCookieProcessor(jar), NoRedirect())
+    url, state, pre_login = start_login(browser)
+    callback = authorize(browser, url, user)
+    args = parse_qs(urlsplit(callback).query)
+    assert "code" in args and args.get("state") == [
+        state
+    ], "Gitea returned no valid code"
+    code, headers, body = open_page(browser, callback)
+    assert code == 303 and headers["Location"] == "/", (code, body)
+    cookie = next(c for c in jar if c.name == "mergebot_session")
+    assert (
+        len(cookie.value) == 43 and cookie.value != pre_login.split("=", 1)[1]
+    )
+    assert headers["Referrer-Policy"] == "no-referrer"
+    session_header = next(
+        c
+        for c in headers.get_all("Set-Cookie")
+        if c.startswith(f"{cookie.name}=")
+    )
+    assert all(
+        flag in session_header
+        for flag in ("HttpOnly", "SameSite=Lax", "Path=/")
+    )
+    assert (
+        open_page(
+            build_opener(NoRedirect()), callback, headers={"Cookie": pre_login}
+        )[0]
+        == 400
+    )
+    return browser, f"{cookie.name}={cookie.value}"
+
+
+def web_scenarios(number):
+    print(
+        "Web: browser-bound OAuth, private repo access and logout", flush=True
+    )
+    anon = build_opener(NoRedirect())
+    code, headers, body = open_page(anon, WEB + "/")
+    assert (
+        code == 200
+        and b"Sign in with Gitea" in body
+        and b"admin/queue" not in body
+    )
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Referrer-Policy"] == "same-origin"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Content-Security-Policy"] == (
+        f"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {URL}; "
+        "frame-ancestors 'none'; base-uri 'none'"
+    )
+    repo = "/admin/queue"
+    pr = f"{repo}/pulls/{number}"
+    for path in (repo, pr, "/does/not/exist", "/logout"):
+        assert get_web(anon, path) == (code, body)
+
+    for params in ({"state": "wrong"}, {}):
+        _, state, pre_login = start_login(anon)
+        valid_query = "?" + urlencode(dict(code="placeholder", state=state))
+        invalid_query = "?" + urlencode(dict(code="placeholder", **params))
+        assert open_page(anon, CALLBACK + valid_query)[0] == 400
+        assert (
+            open_page(
+                anon, CALLBACK + invalid_query, headers={"Cookie": pre_login}
+            )[0]
+            == 400
+        )
+        assert (
+            open_page(
+                anon, CALLBACK + valid_query, headers={"Cookie": pre_login}
+            )[0]
+            == 400
+        )
+
+    reader, cookie = login("reader")
+    title = pull(number)["title"].encode()
+    code, page = get_web(reader)
+    assert code == 200 and b"admin/queue into main" in page and title in page
+    code, page = get_web(reader, repo)
+    assert code == 200 and title in page
+    code, page = get_web(reader, pr)
+    assert code == 200 and title in page and b"Est. lands in" in page
+    assert b"Not in the queue" in get_web(reader, f"{repo}/pulls/999999")[1]
+
+    outsider, _ = login("outsider")
+    code, page = get_web(outsider)
+    assert code == 200 and b"admin/queue" not in page and title not in page
+    nonexistent = get_web(outsider, "/admin/doesnotexist")
+    assert nonexistent[0] == 404
+    for path in (
+        repo,
+        pr,
+        "/nosuchowner/x",
+        "/admin/doesnotexist/pulls/1",
+        "/outsider/untracked",
+    ):
+        assert get_web(outsider, path) == nonexistent
+
+    code, headers, _ = open_page(reader, WEB + "/logout", data=b"")
+    assert code == 303 and headers["Location"] == "/"
+    assert "Max-Age=0" in headers["Set-Cookie"]
+    assert get_web(anon, pr, headers={"Cookie": cookie}) == (200, body)
+    viewer, _ = login("reader")
+    return viewer
+
+
+def setup_oauth():
+    app = api(
+        "/user/applications/oauth2",
+        method="POST",
+        body={
+            "name": "Merge queue VM test",
+            "redirect_uris": [CALLBACK],
+            "confidential_client": True,
+        },
+    )
+    secret = Path("/run/merge-bot-oauth-secret")
+    secret.touch(mode=0o600)
+    secret.write_text(app["client_secret"], encoding="ascii")
+
+    # The client ID is allocated by Gitea at runtime; keep the module's ExecStart
+    # and credential configuration, replacing only the placeholder ID.
+    client_id = app["client_id"]
+    assert re.fullmatch(r"[a-zA-Z0-9_-]+", client_id)
+    unit = run("systemctl", "cat", "merge-bot.service")
+    start = next(
+        line for line in unit.splitlines() if line.startswith("ExecStart=")
+    )
+    assert start.count("vm-oauth-client-id") == 1
+    dropin = Path("/run/systemd/system/merge-bot.service.d/oauth.conf")
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text(
+        "[Service]\nExecStart=\n"
+        + start.replace("vm-oauth-client-id", client_id)
+        + "\n"
+    )
+    run("systemctl", "daemon-reload")
+
+
 def setup():
     run(
         "runuser",
@@ -280,7 +527,7 @@ def setup():
         "--admin",
         "--must-change-password=false",
     )
-    for name in ("merge-bot", "alice", "bob", "reader"):
+    for name in ("merge-bot", "alice", "bob", "reader", "outsider"):
         api(
             "/admin/users",
             method="POST",
@@ -315,6 +562,12 @@ def setup():
             "auto_init": True,
             "default_branch": "main",
         },
+    )
+    api(
+        "/user/repos",
+        user="outsider",
+        method="POST",
+        body={"name": "untracked", "private": True},
     )
     api(
         REPO,
@@ -408,11 +661,12 @@ def setup():
     )
     Path("/run/merge-bot-token").write_text(token, encoding="ascii")
     Path("/run/merge-bot-token").chmod(0o600)
+    setup_oauth()
     run("systemctl", "start", "merge-bot.service")
     wait_for(
-        lambda: "authenticated with Gitea"
+        lambda: "serving merge queue web UI"
         in run("journalctl", "-u", "merge-bot", "--no-pager"),
-        "bot authentication",
+        "bot web listener",
     )
     print("Gitea API and merge-bot service ready")
     return token
@@ -422,11 +676,27 @@ def queue_scenarios():
     print("1: single PR, multi-commit rebase", flush=True)
     first, ids = make_pr([("one", "first"), ("one", "second")])
     command(first, "rebase")
-    comment(first, "Queued with strategy `rebase`")
+    ack = comment(first, "Queued with strategy `rebase`")
+    assert ack.splitlines()[0].startswith("merge-bot/v1 ")
+    assert f"{WEB}/admin/queue/pulls/{first}" in ack.split("\n", 1)[1]
     tip = queued(first)
+    viewer = web_scenarios(first)
+    pr_path = f"/admin/queue/pulls/{first}"
+    status(tip, "pending")
+    wait_for(
+        lambda: b"ci/test: Running" in get_web(viewer, pr_path)[1],
+        "running check in UI",
+    )
+    assert (
+        b'href="https://ci.example.test/result"' in get_web(viewer, pr_path)[1]
+    )
     assert content(tip, "one") == "second"
     status(tip, "success")
     landed(first, tip)
+    wait_for(
+        lambda: b"Landed in " in get_web(viewer, pr_path)[1],
+        "landed outcome in UI",
+    )
     assert branch("main") == tip
     assert change_ids(tip) == ids[1:]
     assert change_ids(git("rev-parse", f"{tip}^")) == ids[:1]
@@ -482,6 +752,11 @@ def queue_scenarios():
     status(sb, "failure")
     assert "https://ci.example.test/result" in comment(
         b, "required check `ci/test` failure"
+    )
+    wait_for(
+        lambda: b"View failed build"
+        in get_web(viewer, f"/admin/queue/pulls/{b}")[1],
+        "removed outcome in UI",
     )
     rebuilt = queued(c, sc)
     assert branch(f"merge-queue/{a}") == sa and not branch(f"merge-queue/{b}")

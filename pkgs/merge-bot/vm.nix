@@ -35,6 +35,13 @@ testers.runNixOSTest {
         giteaUrl = "http://127.0.0.1:3000";
         pollInterval = 1;
         tokenFile = "/run/merge-bot-token";
+        web = {
+          address = "127.0.0.1";
+          port = 8097;
+          publicUrl = "http://127.0.0.1:8097";
+          clientId = "vm-oauth-client-id";
+          clientSecretFile = "/run/merge-bot-oauth-secret";
+        };
       };
       systemd.services.merge-bot.wantedBy = lib.mkForce [ ];
       environment.systemPackages = [ config.services.gitea.package pkgs.git pkgs.python3 ];
