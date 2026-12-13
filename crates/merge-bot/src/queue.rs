@@ -1,5 +1,5 @@
 use crate::engine::Strategy;
-use crate::gitea::Status;
+use crate::gitea::{PullRequest, Status};
 use globset::GlobMatcher;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,6 +15,27 @@ pub struct Entry {
     pub strategy: Strategy,
     pub command: u64,
     pub built: Option<Built>,
+    #[serde(default)]
+    pub queued_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PrInfo>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct PrInfo {
+    pub title: String,
+    pub author: String,
+    pub html_url: String,
+}
+
+impl From<&PullRequest> for PrInfo {
+    fn from(pr: &PullRequest) -> Self {
+        Self {
+            title: pr.title.clone(),
+            author: pr.user.login.clone(),
+            html_url: pr.html_url.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -32,14 +53,29 @@ pub enum Check {
     /// No status matched these required contexts; empty when nothing reported at all.
     Missing(Vec<String>),
     Passed,
-    Failed(String),
+    Failed(Failure),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub reason: String,
+    pub target_url: Option<String>,
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            target_url: None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Wait,
     LandFirst,
-    Eject(usize, String),
+    Eject(usize, Failure),
 }
 
 pub fn decide(checks: &[Check]) -> Action {
@@ -55,12 +91,11 @@ pub fn decide(checks: &[Check]) -> Action {
     }
 }
 
-pub fn failure(status: &Status) -> String {
-    let mut message = format!("required check `{}` {}", status.context, status.status);
-    if !status.target_url.is_empty() {
-        message.push_str(&format!(" ({})", status.target_url));
+pub fn failure(status: &Status) -> Failure {
+    Failure {
+        reason: format!("required check `{}` {}", status.context, status.status),
+        target_url: (!status.target_url.is_empty()).then(|| status.target_url.clone()),
     }
-    message
 }
 
 pub fn latest_statuses(statuses: &[Status]) -> BTreeMap<&str, &Status> {
@@ -121,15 +156,18 @@ pub fn expire(check: Check, built: u64, now: u64) -> Check {
     match check {
         Check::Missing(contexts) if now.saturating_sub(built) >= MISSING_TIMEOUT.as_secs() => {
             let hours = MISSING_TIMEOUT.as_secs() / 3600;
-            Check::Failed(if contexts.is_empty() {
-                format!("no checks reported within {hours} hours")
-            } else {
-                let contexts: Vec<String> = contexts.iter().map(|c| format!("`{c}`")).collect();
-                format!(
-                    "required checks {} never reported within {hours} hours",
-                    contexts.join(", ")
-                )
-            })
+            Check::Failed(
+                (if contexts.is_empty() {
+                    format!("no checks reported within {hours} hours")
+                } else {
+                    let contexts: Vec<String> = contexts.iter().map(|c| format!("`{c}`")).collect();
+                    format!(
+                        "required checks {} never reported within {hours} hours",
+                        contexts.join(", ")
+                    )
+                })
+                .into(),
+            )
         }
         Check::Missing(_) => Check::Waiting,
         check => check,
@@ -151,10 +189,10 @@ mod tests {
         assert_eq!(
             decide(&[
                 Check::Waiting,
-                Check::Failed("ci/test".into()),
+                Check::Failed("ci/test".to_owned().into()),
                 Check::Passed
             ]),
-            Action::Eject(1, "ci/test".into())
+            Action::Eject(1, "ci/test".to_owned().into())
         );
         assert_eq!(decide(&[]), Action::Wait);
     }
@@ -167,6 +205,7 @@ mod tests {
                 context: context.into(),
                 status: status.into(),
                 target_url: "https://ci.example.test".into(),
+                ..Status::default()
             }
         }
         let compile = |p| Glob::new(p).unwrap().compile_matcher();
@@ -185,7 +224,10 @@ mod tests {
         statuses.push(status(3, "ci/tests", "error"));
         assert_eq!(
             required_checks(&required, &statuses),
-            Check::Failed("required check `ci/tests` error (https://ci.example.test)".into())
+            Check::Failed(Failure {
+                reason: "required check `ci/tests` error".into(),
+                target_url: Some("https://ci.example.test".into()),
+            })
         );
     }
 
@@ -196,11 +238,15 @@ mod tests {
         assert_eq!(expire(missing(), 100, 100 + limit - 1), Check::Waiting);
         assert_eq!(
             expire(missing(), 100, 100 + limit),
-            Check::Failed("required checks `ci/*` never reported within 12 hours".into())
+            Check::Failed(
+                "required checks `ci/*` never reported within 12 hours"
+                    .to_owned()
+                    .into()
+            )
         );
         assert_eq!(
             expire(Check::Missing(Vec::new()), 0, limit),
-            Check::Failed("no checks reported within 12 hours".into())
+            Check::Failed("no checks reported within 12 hours".to_owned().into())
         );
         assert_eq!(expire(Check::Waiting, 0, limit), Check::Waiting);
         assert_eq!(expire(Check::Passed, 0, limit), Check::Passed);

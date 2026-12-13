@@ -148,6 +148,15 @@ in
           }
           reverse_proxy http://${locations.services.dancefloor}:8080
         '';
+        "mergebot.hillion.co.uk".extraConfig = ''
+          tls {
+            dns cloudflare {
+              zone_token {env.CF_ZONE_TOKEN}
+              api_token {env.CF_API_TOKEN_HILLION_CO_UK}
+            }
+          }
+          reverse_proxy http://${locations.services.merge_bot}:${toString config.custom.services.merge_bot.web.port}
+        '';
         "ntfy.hillion.co.uk".extraConfig = ''
           tls {
             dns cloudflare {
