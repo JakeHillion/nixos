@@ -1,5 +1,5 @@
 use crate::gitea::Comment;
-use crate::queue::{self, Built, CheckReport, CheckState, Entry, Journey, PrInfo};
+use crate::queue::{self, Built, CheckReport, CheckState, Entry, Journey, PrInfo, QueueMove};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,10 @@ pub enum Ack {
     Refuse {
         command: u64,
     },
+    Jump {
+        key: u64,
+        sequence: usize,
+    },
 }
 
 impl Ack {
@@ -45,7 +49,7 @@ impl Ack {
         match self {
             Ack::Enqueue { entry } | Ack::Waiting { entry } => Some(entry.command),
             Ack::Remove { command, .. } | Ack::Finish { command, .. } => *command,
-            Ack::Join { .. } => None,
+            Ack::Join { .. } | Ack::Jump { .. } => None,
             Ack::Refuse { command } => Some(*command),
         }
     }
@@ -94,6 +98,8 @@ pub struct Pending {
     pub branch: String,
     pub base: String,
     pub sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<Built>,
 }
 
 const HISTORY_LIMIT: usize = 300;
@@ -169,6 +175,33 @@ impl State {
             Active::Waiting(i) => &mut self.waiting[i],
             Active::Queued(i) => &mut self.entries[i],
         }
+    }
+
+    pub fn jump(&mut self, number: u64, user: String, at: u64) -> Option<Ack> {
+        let Active::Queued(index) = self.find(number)? else {
+            return None;
+        };
+        let front = usize::from(self.pending.is_some());
+        if index <= front {
+            return None;
+        }
+        if let Some(pending) = &mut self.pending
+            && let Some(built) = self.entries[0].built.take()
+        {
+            // Keep the tested build for the landing timeline, not for speculation.
+            pending.built = Some(built);
+        }
+        let mut entry = self.entries.remove(index);
+        entry.journey.moves.push(QueueMove { at, user });
+        let ack = Ack::Jump {
+            key: entry.command,
+            sequence: entry.journey.moves.len(),
+        };
+        self.entries.insert(front, entry);
+        for entry in &mut self.entries {
+            entry.built = None;
+        }
+        Some(ack)
     }
 
     pub fn join(&mut self, index: usize, checks: CheckReport) -> Option<Ack> {
@@ -271,6 +304,9 @@ impl State {
             let Some(ack) = Ack::read(comment, bot_id) else {
                 continue;
             };
+            if matches!(ack, Ack::Jump { .. }) {
+                continue;
+            }
             if let Some(id) = ack.command() {
                 state.recovered_commands.insert(id);
             }
@@ -412,6 +448,110 @@ mod tests {
             built: None,
             ..old_state().entries.remove(0)
         }
+    }
+
+    fn jump_state() -> State {
+        let built = old_state().entries.remove(0).built;
+        State {
+            entries: (1..=3)
+                .map(|n| Entry {
+                    built: built.clone(),
+                    ..entry(n, n)
+                })
+                .collect(),
+            waiting: vec![entry(4, 4)],
+            ..State::default()
+        }
+    }
+
+    fn assert_jump(state: &State, order: [u64; 3], index: usize) {
+        assert_eq!(
+            state.entries.iter().map(|e| e.number).collect::<Vec<_>>(),
+            order
+        );
+        assert!(state.entries.iter().all(|entry| entry.built.is_none()));
+        let moves = &state.entries[index].journey.moves;
+        assert_eq!(moves.len(), 1);
+        assert_eq!((moves[0].at, moves[0].user.as_str()), (42, "alice"));
+    }
+
+    #[test]
+    fn jump_moves_a_queued_pr_to_the_front_and_clears_builds() {
+        let mut state = jump_state();
+        assert!(matches!(
+            state.jump(3, "alice".into(), 42),
+            Some(Ack::Jump {
+                key: 3,
+                sequence: 1
+            })
+        ));
+        let saved = serde_json::to_vec(&state).unwrap();
+        assert_jump(&serde_json::from_slice(&saved).unwrap(), [3, 1, 2], 0);
+    }
+
+    #[test]
+    fn jump_keeps_a_pending_landing_at_the_front() {
+        let mut state = jump_state();
+        state.pending = Some(Pending {
+            number: 1,
+            command: 1,
+            branch: "main".into(),
+            base: "123abc".into(),
+            sha: "456def".into(),
+            built: None,
+        });
+        assert!(state.jump(3, "alice".into(), 42).is_some());
+        assert_jump(&state, [1, 3, 2], 1);
+        let pending = state.pending.as_ref().unwrap();
+        assert_eq!((pending.number, pending.sha.as_str()), (1, "456def"));
+        assert_eq!(pending.built.as_ref().unwrap().sha, pending.sha);
+        assert!(state.jump(3, "alice".into(), 43).is_none());
+    }
+
+    #[test]
+    fn jump_is_a_noop_for_the_front_a_waiting_pr_or_an_unknown_pr() {
+        let mut state = jump_state();
+        let before = serde_json::to_value(&state).unwrap();
+        for number in [1, 4, 5] {
+            assert!(state.jump(number, "alice".into(), 42).is_none());
+        }
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+    }
+
+    #[test]
+    fn recovery_ignores_jump_notices() {
+        let mut state = jump_state();
+        let mut comments: Vec<_> = state
+            .entries
+            .iter()
+            .map(|entry| {
+                let ack = Ack::Enqueue {
+                    entry: Box::new(entry.clone()),
+                };
+                let mut comment =
+                    bot_comment(&Notice::new(entry.number, &ack, "Queued").unwrap().body);
+                comment.id = entry.command;
+                comment.pull_request_url =
+                    format!("https://example.test/admin/repo/pulls/{}", entry.number);
+                comment
+            })
+            .collect();
+        let ack = state.jump(3, "alice".into(), 42).unwrap();
+        comments.push(bot_comment(
+            &Notice::new(3, &ack, "Moved to the front of the merge queue by alice.")
+                .unwrap()
+                .body,
+        ));
+        let recovered = State::recover(&comments, 2).unwrap();
+        assert_eq!(
+            recovered
+                .entries
+                .iter()
+                .map(|e| e.number)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert!(recovered.entries.iter().all(|e| e.journey.moves.is_empty()));
     }
 
     fn report(entry: &Entry, check: &queue::Check, at: u64) -> CheckReport {
