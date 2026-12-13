@@ -205,6 +205,8 @@
           packages.pi-web-access = pkgs.piPackages.pi-web-access;
 
           devShells.default = pkgs.mkShell {
+            # merge-bot embeds these at compile time.
+            MERGE_BOT_FONTS = pkgs.merge-bot.fonts;
             packages = [
               agenix-rekey.packages.${system}.default
               (pkgs.writeShellApplication {
