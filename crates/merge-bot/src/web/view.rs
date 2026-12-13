@@ -1,21 +1,20 @@
 use crate::{
-    gitea::{RepoName, append},
-    queue::{self, Built, CheckReport, CheckState, CheckStatus, Entry, Journey, PrInfo},
+    gitea::{RepoName, Status},
+    queue::{self, Check, Entry, PrInfo},
     state::{Event, Outcome},
 };
 use axum::response::{Html, IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use reqwest::Url;
-use std::{cmp::Reverse, fmt::Write, sync::Arc};
+use std::{collections::BTreeMap, fmt::Write, sync::Arc};
 
 const DEFAULT_BUILD: u64 = 180;
 const LAND_TIME: u64 = 10;
 const RECENT_LANDINGS: usize = 10;
-const DAY: u64 = 86400;
 
-const ARROW: &str = r#"<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 9.5 9.5 2.5M3.75 2.5h5.75v5.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-const CLOCK: &str = r#"<svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5.25" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M7 4.25V7l1.75 1.25" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-const DOT: &str = r#"<span class="dot" aria-hidden="true"></span>"#;
+// Outward-arrow glyph marking links that leave the bot. Inline SVG keeps it
+// under the CSP without any request.
+const ARROW: &str = "<svg viewBox=\"0 0 12 12\" width=\"10\" height=\"10\" aria-hidden=\"true\"><path d=\"M2.5 9.5 9.5 2.5M3.75 2.5h5.75v5.75\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
 
 const STYLE: &str = r#"
 @font-face{font-family:Roboto;font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/roboto-400.woff2) format("woff2")}
@@ -25,11 +24,11 @@ const STYLE: &str = r#"
 :root{color-scheme:light dark;
 --bg:#f6f6f3;--card:#fff;--hairline:#e6e4dd;--border:#c9c6bd;--chip:#f8f7f4;
 --text:#211f1c;--muted:#63615c;--accent:#1a5fd0;--accent-strong:#1248a8;--on-accent:#fff;
---passed:#157347;--running:#1a5fd0;--failed:#9a4700}
+--passed:#157347;--running:#1a5fd0;--failed:#9a4700;--panel:#fdf1e7;--panel-border:#eed7c1}
 @media (prefers-color-scheme:dark){:root{
 --bg:#17181a;--card:#222427;--hairline:#34363a;--border:#4b4d52;--chip:#1b1d20;
 --text:#e7e5e0;--muted:#a19d96;--accent:#7fb1ff;--accent-strong:#a5c7ff;--on-accent:#0d1520;
---passed:#6cd69b;--running:#7fb1ff;--failed:#f5a56b}}
+--passed:#6cd69b;--running:#7fb1ff;--failed:#f5a56b;--panel:#2e241c;--panel-border:#54402c}}
 *,*::before,*::after{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.5 Roboto}
 a{color:var(--accent)}
@@ -81,6 +80,14 @@ ul.events{margin-top:.5rem}
 .events>li{padding:.75rem 0}
 .events>li+li{border-top:1px solid var(--hairline)}
 .reason{color:var(--muted);font-size:.9375rem;margin:.35rem 0;overflow-wrap:anywhere}
+.action{margin:.5rem 0}
+.removed{background:var(--panel);border:1px solid var(--panel-border);border-radius:.5rem;padding:.75rem 1rem 1rem;margin-top:1.25rem}
+.removed h3{margin:0 0 .25rem}
+.removed .events>li{padding:.4rem 0}
+.removed .events>li+li{border-top:1px solid var(--panel-border)}
+details{margin-top:1.25rem}
+summary{cursor:pointer;font-weight:500}
+summary:hover{color:var(--accent)}
 button{font:inherit}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;min-height:2.75rem;padding:.4rem 1.25rem;border:1px solid transparent;border-radius:.5rem;font-weight:500;font-size:.9375rem;cursor:pointer;text-decoration:none}
 .btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
@@ -89,88 +96,85 @@ button{font:inherit}
 .btn-outline:hover{border-color:var(--accent);color:var(--accent)}
 .signin{max-width:24rem;margin:3rem auto 0}
 .signin form{margin:1rem 0 0}
-:is(a,button):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:is(a,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:40rem){
 section{padding:1.25rem 1rem}
 .entry-side{flex:1 1 100%;text-align:left;margin-left:3rem}
-}
-.pos.unranked{border:1px dashed var(--border);background:none}
-a.sha{display:inline-flex;align-items:center;gap:.3rem}
-a.sha svg{flex:none}
-.reason code{font-family:"Roboto Mono";font-size:.875em}
-.events>li.row{display:flex;flex-wrap:wrap;column-gap:1rem;row-gap:.35rem}
-.row ul.checks{margin-left:0}
-.row .reason{flex:1 1 100%;margin:0}
-@media (max-width:40rem){
-ul.checks li{flex:1 1 100%}
-ul.checks{margin-left:0}
-.chip{display:flex}
-.chip .state{margin-left:auto;white-space:nowrap}
-.row .entry-side{margin-left:0}
-}
-.prhead{display:flex;flex-wrap:wrap;column-gap:1rem;row-gap:.35rem;margin-top:1rem}
-.prhead .title{font-size:1.0625rem}
-@media (max-width:40rem){.prhead .entry-side{margin-left:0}}
-.queue>li.divider{display:block;padding:1.25rem 0 .25rem;border-top:1px dashed var(--border)}
-.divider strong{font-weight:500}
-.divider+li{border-top:0}
-.group{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.75rem;margin:2rem 0 0}
-.group h3{margin:0}
-.group+ul.events{margin-top:.75rem;border-top:1px solid var(--hairline)}
-.more{margin:1rem 0 0}
-.tally{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;margin:1rem 0 0;padding-top:1rem;border-top:1px solid var(--hairline);font-size:.875rem;color:var(--muted)}
-.tally .status{font-weight:400;color:var(--muted)}
-.tally .passed{--dot:var(--passed)}
-.tally .failed{--dot:var(--failed)}
-ol.journey{list-style:none;margin:1.25rem 0 0;padding:1.25rem 0 0;border-top:1px solid var(--hairline)}
-.journey>li{position:relative;display:grid;grid-template-columns:3rem .75rem minmax(0,1fr);column-gap:1rem;padding-bottom:1.25rem}
-.journey>li:last-child{padding-bottom:0}
-.journey>li:not(:last-child)::before{content:"";position:absolute;left:calc(4rem + .375rem - 1px);top:1.3rem;bottom:.2rem;border-left:2px solid var(--hairline)}
-.journey time{font-family:"Roboto Mono";font-size:.8125rem;color:var(--muted);text-align:right;line-height:1.5rem}
-.journey .mark{width:.75rem;height:.75rem;margin-top:.375rem;border-radius:50%;background:var(--muted)}
-.journey .passed .mark{background:var(--passed)}
-.journey .failed .mark{background:var(--failed)}
-.journey .running .mark{background:var(--card);border:2px solid var(--running);box-shadow:0 0 0 3px color-mix(in srgb,var(--running) 25%,transparent)}
-.journey .future .mark{background:var(--card);border:1px dashed var(--border)}
-.journey .what{font-weight:500}
-.journey .future .what{font-weight:400;color:var(--muted)}
-.journey ul.checks{margin:.5rem 0 0}
-.journey .failed .what{color:var(--failed)}
-@media (max-width:40rem){
-.journey>li{grid-template-columns:.75rem minmax(0,1fr);column-gap:.75rem}
-.journey>li:not(:last-child)::before{left:calc(.375rem - 1px)}
-.journey time{grid-column:2;grid-row:1;text-align:left;font-size:.75rem;line-height:1.25rem}
-.journey>li>span:first-child:not(.mark){display:none}
-.journey .mark{grid-column:1;grid-row:1 / span 2;margin-top:.25rem}
-.journey>li>div{grid-column:2}
-.journey time~div{grid-row:2}
+ul.checks{margin-left:3rem}
 }
 "#;
 
 pub struct RepoView {
-    pub gitea: Url,
-    pub full_name: String,
     pub branch: String,
     pub entries: Vec<Entry>,
-    pub waiting: Vec<Entry>,
     pub history: Vec<Event>,
+    pub checks: BTreeMap<u64, ChecksView>,
+}
+
+pub struct ChecksView {
+    sha: String,
+    passed: bool,
+    statuses: Vec<StatusView>,
+    missing: Vec<String>,
+}
+
+struct StatusView {
+    status: Status,
+    started_at: Option<u64>,
+}
+
+impl ChecksView {
+    pub fn new(sha: &str, check: &Check, statuses: &[Status]) -> Self {
+        let mut contexts = BTreeMap::<_, Vec<_>>::new();
+        for status in statuses {
+            contexts.entry(&status.context).or_default().push(status);
+        }
+        let statuses = contexts
+            .into_values()
+            .map(|mut history| {
+                history.sort_unstable_by_key(|s| std::cmp::Reverse(s.id));
+                let latest = history[0];
+                // Gitea appends a new status for each update. Use the preceding pending
+                // statuses from this attempt rather than timing only the final update.
+                let started_at = history[1..]
+                    .iter()
+                    .take_while(|s| is_running(&s.status))
+                    .filter_map(|s| timestamp(&s.created_at))
+                    .min()
+                    .or_else(|| {
+                        is_running(&latest.status)
+                            .then(|| timestamp(&latest.created_at))
+                            .flatten()
+                    });
+                StatusView {
+                    status: latest.clone(),
+                    started_at,
+                }
+            })
+            .collect();
+        Self {
+            sha: sha.to_owned(),
+            passed: *check == Check::Passed,
+            statuses,
+            missing: match check {
+                Check::Missing(contexts) => contexts.clone(),
+                _ => Vec::new(),
+            },
+        }
+    }
 }
 
 impl RepoView {
-    pub fn is_idle(&self) -> bool {
-        self.entries.is_empty() && self.waiting.is_empty()
-    }
-
-    fn outcomes(&self) -> Vec<&Event> {
-        let mut events: Vec<_> = self.history.iter().rev().collect();
-        events.sort_by_key(|event| Reverse(event.finished_at));
-        events
+    fn checks_for(&self, entry: &Entry) -> Option<&ChecksView> {
+        let checks = self.checks.get(&entry.number)?;
+        (entry.built.as_ref()?.sha == checks.sha).then_some(checks)
     }
 
     fn durations(&self) -> Vec<u64> {
         let mut durations: Vec<_> = self
-            .outcomes()
-            .into_iter()
+            .history
+            .iter()
+            .rev()
             .filter(|event| event.outcome == Outcome::Landed)
             .filter_map(|event| event.finished_at.checked_sub(event.built_at?))
             .take(RECENT_LANDINGS)
@@ -182,8 +186,7 @@ impl RepoView {
     fn estimates(&self, now: u64, typical: u64) -> Vec<u64> {
         landing_times(
             self.entries.iter().map(|entry| {
-                if build_checks(entry.built.as_ref()).is_some_and(|c| c.state == CheckState::Passed)
-                {
+                if self.checks_for(entry).is_some_and(|checks| checks.passed) {
                     now
                 } else {
                     entry
@@ -197,11 +200,6 @@ impl RepoView {
             now,
         )
     }
-}
-
-fn build_checks(built: Option<&Built>) -> Option<&CheckReport> {
-    let built = built?;
-    built.checks.as_ref().filter(|c| c.sha == built.sha)
 }
 
 fn median(sorted: &[u64]) -> Option<u64> {
@@ -233,9 +231,8 @@ pub(super) fn sign_in() -> Response {
 
 pub(super) fn home(login: &str, repos: &[(RepoName, Arc<RepoView>)]) -> Response {
     let mut content = String::new();
-    let now = queue::now();
     for (name, repo) in repos {
-        repo_box(&mut content, name, repo, true, now);
+        repo_box(&mut content, name, repo, true, queue::now());
     }
     if content.is_empty() {
         content.push_str("<p>No merge queues available.</p>");
@@ -249,62 +246,32 @@ pub(super) fn repo(login: &str, name: &RepoName, repo: &RepoView) -> Response {
     page(Some(login), true, &content)
 }
 
-pub(super) fn history(login: &str, name: &RepoName, repo: &RepoView) -> Response {
+pub(super) fn pull(login: &str, name: &RepoName, repo: &RepoView, number: u64) -> Response {
+    let now = queue::now();
     let mut content = format!(
-        r#"<section><h2><a href="/{name}">{}</a> · History</h2>"#,
-        escape(&repo.full_name)
+        "<section><h2><a href=\"/{name}\">{name}</a> · <span class=\"meta\">#{number}</span></h2>"
     );
-    events(&mut content, name, repo, &repo.outcomes(), queue::now());
-    content.push_str("</section>");
-    page(Some(login), false, &content)
-}
-
-pub(super) fn pull(
-    login: &str,
-    name: &RepoName,
-    repo: &RepoView,
-    number: u64,
-    now: u64,
-) -> Response {
-    let mut content = String::new();
-    let mut attempts = Vec::new();
-    let mut active = false;
-    let repo_title = escape(&repo.full_name);
-    if let Some(index) = repo.entries.iter().position(|entry| entry.number == number) {
+    let queued = repo.entries.iter().position(|entry| entry.number == number);
+    if let Some(index) = queued {
         let typical = median(&repo.durations()).unwrap_or(DEFAULT_BUILD);
-        let estimate = repo.estimates(now, typical)[index] - now;
-        attempts.push(Attempt::active(
-            &repo.entries[index],
-            Stage::Queued { index, estimate },
-        ));
-        active = true;
-    } else if let Some(entry) = repo.waiting.iter().find(|entry| entry.number == number) {
-        attempts.push(Attempt::active(entry, Stage::Waiting(&entry.head)));
-        active = true;
+        let estimate = repo.estimates(now, typical)[index];
+        content.push_str("<ul class=\"queue\">");
+        queue_row(&mut content, name, repo, index, estimate, now);
+        content.push_str("</ul>");
+    } else if let Some(event) = repo
+        .history
+        .iter()
+        .rev()
+        .find(|event| event.number == number)
+    {
+        content.push_str("<ul class=\"events\">");
+        event_row(&mut content, name, event, true);
+        content.push_str("</ul>");
+    } else {
+        content.push_str("<p>Not in the queue.</p>");
     }
-    attempts.extend(
-        repo.outcomes()
-            .into_iter()
-            .filter(|event| event.number == number)
-            .map(Attempt::finished),
-    );
-    if attempts.is_empty() {
-        content = format!(
-            r#"<section><h2><a href="/{name}">{repo_title}</a> · <span class="meta">#{number}</span></h2><p>Not in the queue.</p></section>"#
-        );
-    }
-    for (index, attempt) in attempts.iter().enumerate() {
-        let count = attempts.len();
-        let heading = if count > 1 {
-            format!(" · Attempt {}", count - index)
-        } else {
-            String::new()
-        };
-        write!(content, r#"<section><h2><a href="/{name}">{repo_title}</a> · <span class="meta">#{number}{heading}</span></h2>"#).unwrap();
-        attempt.render(&mut content, name, repo, number, now);
-        content.push_str("</section>");
-    }
-    page(Some(login), active, &content)
+    content.push_str("</section>");
+    page(Some(login), queued.is_some(), &content)
 }
 
 fn page(login: Option<&str>, refresh: bool, content: &str) -> Response {
@@ -328,89 +295,80 @@ fn page(login: Option<&str>, refresh: bool, content: &str) -> Response {
 }
 
 fn repo_box(out: &mut String, name: &RepoName, repo: &RepoView, compact: bool, now: u64) {
-    let heading = format!("{} into {}", escape(&repo.full_name), escape(&repo.branch));
-    let mut meta = if repo.entries.is_empty() {
-        "Queue empty".into()
-    } else {
-        format!("{} queued", repo.entries.len())
-    };
-    if !repo.waiting.is_empty() {
-        write!(meta, " · {} waiting for PR checks", repo.waiting.len()).unwrap();
-    }
-    let durations = repo.durations();
-    let estimates = repo.estimates(now, median(&durations).unwrap_or(DEFAULT_BUILD));
-    if let Some(next) = estimates.first() {
-        let recent = match durations.first().zip(durations.last()) {
-            Some((&lo, &hi)) => format!("recent PRs took {}", duration_range(lo, hi)),
-            None => format!(
-                "no recent timings; assuming {}/build",
-                duration(DEFAULT_BUILD)
-            ),
-        };
-        write!(
-            meta,
-            " · next lands in about {} · {recent}",
-            duration(next - now)
-        )
-        .unwrap();
-    }
-    write!(
-        out,
-        r#"<section><h2><a href="/{name}">{heading}</a></h2><p class="meta">{meta}</p>"#
-    )
-    .unwrap();
-    if !repo.is_idle() {
-        out.push_str(r#"<ul class="queue">"#);
-        for (index, estimate) in estimates.into_iter().enumerate() {
-            queue_row(out, name, repo, index, estimate, now);
-        }
-        if !repo.waiting.is_empty() && (!compact || !repo.entries.is_empty()) {
-            out.push_str(r#"<li class="divider"><strong>Waiting for PR checks</strong> <span class="meta">· joins the back of the queue once its checks pass</span></li>"#);
-        }
-        for entry in &repo.waiting {
-            waiting_row(out, name, entry, now);
-        }
-        out.push_str("</ul>");
-    }
-    if !repo.entries.is_empty() {
-        out.push_str(r#"<small class="meta">Estimates assume all checks pass.</small>"#);
-    }
-    let recent: Vec<_> = repo
-        .outcomes()
-        .into_iter()
-        .filter(|e| now.saturating_sub(e.finished_at) < DAY)
+    let heading = format!("{name} into {}", escape(&repo.branch));
+    let entries = &repo.entries;
+    let removed: Vec<_> = repo
+        .history
+        .iter()
+        .rev()
+        .filter(|event| {
+            event.outcome != Outcome::Landed && now.saturating_sub(event.finished_at) < 86400
+        })
         .collect();
-    if compact {
-        tally(out, &recent);
+    if compact && entries.is_empty() {
+        write!(out, "<section><h2>{heading}</h2><p class=\"meta\">Queue empty · <a href=\"/{name}\">history</a></p>").unwrap();
     } else {
-        out.push_str(r#"<div class="group"><h3>Recent</h3><span class="meta">Landed and removed in the last 24 hours</span></div>"#);
-        events(out, name, repo, &recent, now);
-        write!(out, r#"<p class="more"><a class="btn btn-outline" href="/{name}/history">Full history</a></p>"#).unwrap();
+        write!(out, "<section><h2><a href=\"/{name}\">{heading}</a></h2>").unwrap();
+        if entries.is_empty() {
+            out.push_str("<p class=\"meta\">Queue empty</p>");
+        } else {
+            let durations = repo.durations();
+            let typical = median(&durations).unwrap_or(DEFAULT_BUILD);
+            let estimates = repo.estimates(now, typical);
+            let recent = if let Some((&short, &long)) = durations.first().zip(durations.last()) {
+                let (short, long) = (duration(short), duration(long));
+                if short == long {
+                    format!("recent PRs took {short}")
+                } else {
+                    format!("recent PRs took {short}–{long}")
+                }
+            } else {
+                format!(
+                    "no recent timings; assuming {}/build",
+                    duration(DEFAULT_BUILD)
+                )
+            };
+            write!(
+                out,
+                "<p class=\"meta\">{} queued · next lands in about {} · {recent}</p><ul class=\"queue\">",
+                entries.len(),
+                duration(estimates[0] - now)
+            )
+            .unwrap();
+            for (index, estimate) in estimates.into_iter().enumerate() {
+                queue_row(out, name, repo, index, estimate, now);
+            }
+            out.push_str("</ul><small class=\"meta\">Estimates assume all checks pass.</small>");
+        }
+    }
+    if !removed.is_empty() {
+        out.push_str("<div class=\"removed\"><h3>Removed <span class=\"meta\">(last 24 hours)</span></h3><ul class=\"events\">");
+        for event in removed {
+            event_row(out, name, event, false);
+        }
+        out.push_str("</ul></div>");
+    }
+    if !compact || !entries.is_empty() {
+        out.push_str("<details><summary>Landed</summary>");
+        let mut landed = repo
+            .history
+            .iter()
+            .rev()
+            .filter(|event| event.outcome == Outcome::Landed)
+            .take(RECENT_LANDINGS)
+            .peekable();
+        if landed.peek().is_some() {
+            out.push_str("<ul class=\"events\">");
+            for event in landed {
+                event_row(out, name, event, false);
+            }
+            out.push_str("</ul>");
+        } else {
+            out.push_str("<p class=\"meta\">No recent landings.</p>");
+        }
+        out.push_str("</details>");
     }
     out.push_str("</section>");
-}
-
-fn tally(out: &mut String, recent: &[&Event]) {
-    if recent.is_empty() {
-        return;
-    }
-    out.push_str(r#"<div class="tally"><span>Last 24 hours</span>"#);
-    for outcome in [
-        Outcome::Landed,
-        Outcome::TurnedAway,
-        Outcome::Removed,
-        Outcome::Cancelled,
-    ] {
-        let count = recent.iter().filter(|e| e.outcome == outcome).count();
-        if count != 0 {
-            let (class, label) = outcome_label(outcome);
-            out.push_str(&status(
-                class,
-                &format!("{count} {}", label.to_ascii_lowercase()),
-            ));
-        }
-    }
-    out.push_str("</div>");
 }
 
 fn queue_row(
@@ -422,545 +380,118 @@ fn queue_row(
     now: u64,
 ) {
     let entry = &repo.entries[index];
-    let checks = build_checks(entry.built.as_ref());
-    let (class, label) = queue_status(repo, index);
-    let built_at = entry.built.as_ref().and_then(|b| b.at);
-    write!(out, r#"<li><span class="pos">{}</span>{}<div class="entry-side">{}<div class="meta">Est. lands in {}</div></div>{}</li>"#,
-        index + 1, active_title(name, entry, entry.journey.queued_at, now), status(class, &label),
-        duration(estimate - now), chips(checks, built_at, now)).unwrap();
-}
-
-fn queue_status(repo: &RepoView, index: usize) -> (&'static str, String) {
-    let report = build_checks(repo.entries[index].built.as_ref());
-    match report {
-        Some(report) if report.state == CheckState::Passed => (
+    let checks = repo.checks_for(entry);
+    let (class, state) = match checks {
+        Some(checks) if checks.passed => (
             "passed",
             match index.checked_sub(1) {
                 Some(ahead) => format!("Ready, waiting for #{}", repo.entries[ahead].number),
                 None => "Ready to land".into(),
             },
         ),
-        Some(report) if !report.statuses.is_empty() => ("running", "Building".into()),
+        Some(checks) if !checks.statuses.is_empty() => ("running", "Building".into()),
         _ => ("waiting", "Waiting for checks to start".into()),
-    }
-}
-
-fn waiting_row(out: &mut String, name: &RepoName, entry: &Entry, now: u64) {
-    let report = entry
-        .journey
-        .head_checks
-        .as_ref()
-        .filter(|c| !c.statuses.is_empty());
-    let (class, label) = if report.is_some() {
-        ("running", "Checks running")
-    } else {
-        ("waiting", "Checks not started")
     };
-    write!(out, r#"<li><span class="pos unranked" title="Not in the queue yet">{CLOCK}</span>{}<div class="entry-side">{}</div>{}</li>"#,
-        active_title(name, entry, entry.journey.requested_at, now), status(class, label), chips(report, None, now)).unwrap();
-}
-
-fn active_title(name: &RepoName, entry: &Entry, at: Option<u64>, now: u64) -> String {
-    let queued = at.map_or_else(
+    let queued = entry.queued_at.map_or_else(
         || "queue time unknown".into(),
-        |at| format!("queued {}", ago(at, now)),
+        |at| format!("queued {} ago", duration(now.saturating_sub(at))),
     );
-    let pr = entry.pr.as_ref();
-    format!(
-        r#"<div class="entry"><div class="title">{}</div><div class="meta">{} · {} · {queued}</div></div>"#,
-        pr_title(entry.number, pr),
-        pr_number(name, entry.number),
-        pr_author(pr)
-    )
-}
-
-fn chips(report: Option<&CheckReport>, built_at: Option<u64>, now: u64) -> String {
-    let Some(report) = report.filter(|c| !c.statuses.is_empty() || !c.missing.is_empty()) else {
-        return String::new();
-    };
-    let mut out = String::from(r#"<ul class="checks">"#);
-    for result in &report.statuses {
-        write!(out, "<li>{}</li>", check_chip(result, built_at, now)).unwrap();
-    }
-    for missing in &report.missing {
-        write!(
-            out,
-            "<li>{}</li>",
-            chip("waiting", missing, "Not reported", "")
-        )
-        .unwrap();
-    }
-    out.push_str("</ul>");
-    out
-}
-
-fn check_chip(result: &CheckStatus, built_at: Option<u64>, now: u64) -> String {
-    let status = &result.status;
-    let finished =
-        || queue::timestamp(&status.updated_at).or_else(|| queue::timestamp(&status.created_at));
-    let (class, label, finish) = match status.status.as_str() {
-        "success" => ("passed", "Passed", finished()),
-        "failure" | "error" => ("failed", "Failed", finished()),
-        other if queue::is_running(other) => ("running", "Running", Some(now)),
-        other => ("waiting", other, None),
-    };
-    let elapsed = result
-        .started_at
-        .or(built_at)
-        .zip(finish)
-        .filter(|&(start, finish)| start <= finish)
-        .map_or_else(
-            || label.to_owned(),
-            |(start, finish)| format!("{label} · {}", duration(finish - start)),
-        );
-    chip(class, &status.context, &elapsed, &status.target_url)
-}
-
-fn chip(class: &str, name: &str, label: &str, url: &str) -> String {
-    let content = format!(
-        r#"{DOT}<span class="name">{}</span><span class="state">{}</span>"#,
-        escape(name),
-        escape(label)
-    );
-    external_link(url, &format!("{content}{ARROW}"), &format!("chip {class}"))
-        .unwrap_or_else(|| format!(r#"<span class="chip {class}">{content}</span>"#))
-}
-
-fn status(class: &str, label: &str) -> String {
-    format!(r#"<span class="status {class}">{DOT}{label}</span>"#)
-}
-
-fn outcome_label(outcome: Outcome) -> (&'static str, &'static str) {
-    match outcome {
-        Outcome::Landed => ("passed", "Landed"),
-        Outcome::TurnedAway => ("failed", "Turned away"),
-        Outcome::Removed => ("failed", "Removed"),
-        Outcome::Cancelled => ("waiting", "Cancelled"),
-    }
-}
-
-fn events(out: &mut String, name: &RepoName, repo: &RepoView, events: &[&Event], now: u64) {
-    if events.is_empty() {
-        out.push_str(r#"<p class="meta">No outcomes to show.</p>"#);
-        return;
-    }
-    out.push_str(r#"<ul class="events">"#);
-    for event in events {
-        event_row(out, name, repo, event, now);
-    }
-    out.push_str("</ul>");
-}
-
-fn event_row(out: &mut String, name: &RepoName, repo: &RepoView, event: &Event, now: u64) {
-    let (class, label) = outcome_label(event.outcome);
-    let pr = event.pr.as_ref();
-    let mut meta = format!("{} · {}", pr_number(name, event.number), pr_author(pr));
-    let mut side = ago(event.finished_at, now);
-    match event.outcome {
-        Outcome::Landed => {
-            if let Some(sha) = landed_sha(event) {
-                write!(meta, " · {}", sha_link(repo, name, sha)).unwrap();
-            }
-        }
-        Outcome::TurnedAway => side.push_str(" · never queued"),
-        Outcome::Cancelled => write!(
-            side,
-            " · {}",
-            escape(
-                event
-                    .reason
-                    .strip_prefix("Cancelled ")
-                    .unwrap_or(&event.reason)
+    write!(out, "<li><span class=\"pos\">{}</span><div class=\"entry\"><div class=\"title\">{}</div><div class=\"meta\">{} · {} · {queued}</div></div><div class=\"entry-side\"><span class=\"status {class}\"><span class=\"dot\" aria-hidden=\"true\"></span>{state}</span><div class=\"meta\">Est. lands in {}</div></div>",
+        index + 1, pr_title(entry.number, entry.pr.as_ref()), pr_number(name, entry.number), pr_author(entry.pr.as_ref()),
+        duration(estimate - now),
+    ).unwrap();
+    if let Some(checks) = checks {
+        out.push_str("<ul class=\"checks\">");
+        for result in &checks.statuses {
+            let status = &result.status;
+            let (class, state, finish) = match status.status.as_str() {
+                "success" => (
+                    "passed",
+                    "Passed",
+                    timestamp(&status.updated_at).or_else(|| timestamp(&status.created_at)),
+                ),
+                "failure" | "error" => (
+                    "failed",
+                    "Failed",
+                    timestamp(&status.updated_at).or_else(|| timestamp(&status.created_at)),
+                ),
+                other if is_running(other) => ("running", "Running", Some(now)),
+                other => ("waiting", other, None),
+            };
+            let elapsed = result
+                .started_at
+                .or(entry.built.as_ref().and_then(|b| b.at))
+                .zip(finish)
+                .map(|(start, finish)| duration(finish.saturating_sub(start)));
+            let state = match elapsed {
+                Some(elapsed) => format!("{} · {elapsed}", escape(state)),
+                None => escape(state),
+            };
+            let chip = format!(
+                "<span class=\"dot\" aria-hidden=\"true\"></span><span class=\"name\">{}</span><span class=\"state\">{state}</span>",
+                escape(&status.context),
+            );
+            let chip = external_link(
+                &status.target_url,
+                &format!("{chip}{ARROW}"),
+                &format!("chip {class}"),
             )
-        )
-        .unwrap(),
-        Outcome::Removed => {
-            if let Some(at) = event.journey.queued_at {
-                write!(
-                    side,
-                    " · after {} in queue",
-                    duration(event.finished_at.saturating_sub(at))
-                )
-                .unwrap();
-            }
+            .unwrap_or_else(|| format!("<span class=\"chip {class}\">{chip}</span>"));
+            write!(out, "<li>{chip}</li>").unwrap();
         }
-    }
-    write!(out, r#"<li class="row"><div class="entry"><div class="title">{}</div><div class="meta">{meta}</div></div><div class="entry-side">{}<div class="meta">{side}</div></div>"#,
-        pr_title(event.number, pr), status(class, label)).unwrap();
-    if matches!(event.outcome, Outcome::Removed | Outcome::TurnedAway) {
-        if let Some(failed) = failed_chip(event) {
-            write!(out, r#"<ul class="checks"><li>{failed}</li></ul>"#).unwrap();
-        } else {
+        for missing in &checks.missing {
             write!(
                 out,
-                r#"<div class="reason">{}</div>"#,
-                reason(&event.reason)
+                "<li><span class=\"chip waiting\"><span class=\"dot\" aria-hidden=\"true\"></span><span class=\"name\">{}</span><span class=\"state\">Not reported</span></span></li>",
+                escape(missing)
             )
             .unwrap();
+        }
+        out.push_str("</ul>");
+    }
+    out.push_str("</li>");
+}
+
+fn event_row(out: &mut String, name: &RepoName, event: &Event, detail: bool) {
+    let (class, outcome) = match event.outcome {
+        Outcome::Landed => ("passed", "Landed"),
+        Outcome::Removed => ("failed", "Removed"),
+        Outcome::Cancelled => ("waiting", "Cancelled"),
+    };
+    let spent = event
+        .queued_at
+        .map(|at| {
+            format!(
+                " · {} in queue",
+                duration(event.finished_at.saturating_sub(at))
+            )
+        })
+        .unwrap_or_default();
+    write!(out, "<li><div class=\"title\">{}</div><div class=\"meta\">{} · {} · <span class=\"status {class}\"><span class=\"dot\" aria-hidden=\"true\"></span>{outcome}</span> · {}{spent}</div>",
+        pr_title(event.number, event.pr.as_ref()), pr_number(name, event.number), pr_author(event.pr.as_ref()), time(event.finished_at)).unwrap();
+    if detail || event.outcome != Outcome::Landed {
+        write!(out, "<div class=\"reason\">{}</div>", escape(&event.reason)).unwrap();
+        if let Some(link) = event
+            .target_url
+            .as_ref()
+            .and_then(|url| external_link(url, "View failed build", "btn btn-outline"))
+        {
+            write!(out, "<div class=\"action\">{link}</div>").unwrap();
+        }
+    }
+    if detail {
+        if let Some(at) = event.queued_at {
+            write!(out, "<div class=\"meta\">Queued {}</div>", time(at)).unwrap();
+        }
+        if let Some(at) = event.built_at {
+            write!(out, "<div class=\"meta\">Build started {}</div>", time(at)).unwrap();
         }
     }
     out.push_str("</li>");
 }
 
-fn failed_chip(event: &Event) -> Option<String> {
-    let report = match event.outcome {
-        Outcome::TurnedAway => event.journey.head_checks.as_ref(),
-        _ => build_checks(event.built.as_ref()),
-    };
-    if let Some(result) = report.into_iter().flat_map(|c| &c.statuses).find(|c| {
-        matches!(c.status.status.as_str(), "failure" | "error")
-            && queue::failure(&c.status).reason == event.reason
-    }) {
-        return Some(check_chip(result, event.built_at, event.finished_at));
-    }
-    // Old events kept the failure text and link, but not the check report.
-    let (context, result) = event
-        .reason
-        .strip_prefix("required check `")?
-        .rsplit_once("` ")?;
-    matches!(result, "failure" | "error").then(|| {
-        chip(
-            "failed",
-            context,
-            "Failed",
-            event.target_url.as_deref().unwrap_or_default(),
-        )
-    })
-}
-
-fn landed_sha(event: &Event) -> Option<&str> {
-    event
-        .landing
-        .as_ref()
-        .map(|landing| landing.sha.as_str())
-        .or_else(|| {
-            event.reason.strip_prefix("Landed in ").filter(|sha| {
-                matches!(sha.len(), 40 | 64) && sha.bytes().all(|c| c.is_ascii_hexdigit())
-            })
-        })
-}
-
-fn reason(text: &str) -> String {
-    let mut parts = text.split('`');
-    let mut out = escape(parts.next().unwrap_or_default());
-    while let Some(code) = parts.next() {
-        if let Some(rest) = parts.next() {
-            write!(out, "<code>{}</code>{}", escape(code), escape(rest)).unwrap();
-        } else {
-            write!(out, "`{}", escape(code)).unwrap();
-        }
-    }
-    out
-}
-
-#[derive(Clone, Copy)]
-enum Stage<'a> {
-    Waiting(&'a str),
-    Queued { index: usize, estimate: u64 },
-    Finished(&'a Event),
-}
-
-struct Attempt<'a> {
-    stage: Stage<'a>,
-    pr: Option<&'a PrInfo>,
-    user: Option<&'a str>,
-    journey: &'a Journey,
-    built: Option<&'a Built>,
-}
-
-impl<'a> Attempt<'a> {
-    fn active(entry: &'a Entry, stage: Stage<'a>) -> Self {
-        Self {
-            stage,
-            pr: entry.pr.as_ref(),
-            user: Some(&entry.username),
-            journey: &entry.journey,
-            built: entry.built.as_ref(),
-        }
-    }
-
-    fn finished(event: &'a Event) -> Self {
-        Self {
-            stage: Stage::Finished(event),
-            pr: event.pr.as_ref(),
-            user: event.username.as_deref(),
-            journey: &event.journey,
-            built: event.built.as_ref(),
-        }
-    }
-
-    fn render(&self, out: &mut String, name: &RepoName, repo: &RepoView, number: u64, now: u64) {
-        let requested = self.journey.requested_at;
-        let since = requested
-            .or(self.journey.queued_at)
-            .map_or_else(String::new, |at| format!(" · queued {}", ago(at, now)));
-        let (class, label, meta) = match self.stage {
-            Stage::Waiting(_) => (
-                "running",
-                "Waiting for PR checks".into(),
-                "Not in the queue yet".into(),
-            ),
-            Stage::Queued { index, estimate } => {
-                let (class, label) = queue_status(repo, index);
-                (
-                    class,
-                    label,
-                    format!(
-                        "Position {} of {} · est. lands in {}",
-                        index + 1,
-                        repo.entries.len(),
-                        duration(estimate)
-                    ),
-                )
-            }
-            Stage::Finished(event) => {
-                let (class, label) = outcome_label(event.outcome);
-                (class, label.into(), absolute_time(event.finished_at))
-            }
-        };
-        write!(out, r#"<div class="prhead"><div class="entry"><div class="title">{}</div><div class="meta">{}{since}</div></div><div class="entry-side">{}<div class="meta">{meta}</div></div></div><ol class="journey">"#,
-            pr_title(number, self.pr), pr_author(self.pr), status(class, &label)).unwrap();
-        if let Some(user) = self.user {
-            step(
-                out,
-                "passed",
-                requested.or(self.journey.queued_at),
-                &format!("Queued by {}", escape(user)),
-                "",
-                "",
-            );
-        } else if let Some(at) = self.journey.queued_at {
-            step(out, "passed", Some(at), "Joined the queue", "", "");
-        }
-        if let Stage::Waiting(head) = self.stage {
-            let report = self
-                .journey
-                .head_checks
-                .as_ref()
-                .filter(|c| !c.statuses.is_empty());
-            step(
-                out,
-                "running",
-                requested,
-                "Waiting for PR checks",
-                &format!("Checks on the PR head {}", sha_link(repo, name, head)),
-                &chips(report, None, now),
-            );
-            let queued = repo.entries.len();
-            let count = if queued == 1 {
-                "1 PR is queued now".into()
-            } else {
-                format!("{queued} PRs are queued now")
-            };
-            step(
-                out,
-                "future",
-                None,
-                "Join the back of the queue",
-                &count,
-                "",
-            );
-        } else if let Some(report) = &self.journey.head_checks {
-            let mut meta = format!(
-                "Checks on the PR head {}",
-                sha_link(repo, name, &report.sha)
-            );
-            let (class, at, label) = match report.state {
-                CheckState::Passed => (
-                    "passed",
-                    Some(report.at),
-                    match self.journey.position {
-                        Some(pos) => {
-                            format!("PR checks passed · joined the queue at position {pos}")
-                        }
-                        None => "PR checks passed".into(),
-                    },
-                ),
-                CheckState::Failed => (
-                    "failed",
-                    Some(report.at),
-                    "Turned away: PR checks failed".into(),
-                ),
-                CheckState::Pending => ("waiting", requested, "Waiting for PR checks".into()),
-            };
-            if report.state != CheckState::Pending {
-                meta.push_str(&elapsed(requested, report.at));
-            }
-            if report.state == CheckState::Failed {
-                meta.push_str(" · never entered the queue");
-            }
-            let end = match self.stage {
-                Stage::Finished(event) => {
-                    if report.state == CheckState::Failed && failed_chip(event).is_none() {
-                        write!(meta, " · {}", reason(&event.reason)).unwrap();
-                    }
-                    event.finished_at
-                }
-                _ => now,
-            };
-            step(
-                out,
-                class,
-                at,
-                &label,
-                &meta,
-                &chips(Some(report), None, end),
-            );
-        }
-        self.render_build(out, name, repo, number, now);
-        if let Stage::Finished(event) = self.stage {
-            let (class, label) = outcome_label(event.outcome);
-            let (head_failed, build_failed) = (
-                self.journey
-                    .head_checks
-                    .as_ref()
-                    .is_some_and(|c| c.state == CheckState::Failed),
-                build_checks(self.built).is_some_and(|c| c.state == CheckState::Failed),
-            );
-            match event.outcome {
-                Outcome::Landed => {
-                    let mut label = String::from("Landed");
-                    if let Some(landing) = &event.landing {
-                        write!(label, " on {}", escape(&landing.branch)).unwrap();
-                    }
-                    if let Some(sha) = landed_sha(event) {
-                        write!(label, " as {}", sha_link(repo, name, sha)).unwrap();
-                    }
-                    step(out, class, Some(event.finished_at), &label, "", "");
-                }
-                Outcome::Cancelled => step(
-                    out,
-                    class,
-                    Some(event.finished_at),
-                    &escape(&event.reason),
-                    "",
-                    "",
-                ),
-                Outcome::TurnedAway if head_failed => {}
-                Outcome::Removed if build_failed => {}
-                _ => {
-                    let chip = failed_chip(event).map_or_else(String::new, |chip| {
-                        format!(r#"<ul class="checks"><li>{chip}</li></ul>"#)
-                    });
-                    let detail = if chip.is_empty() {
-                        reason(&event.reason)
-                    } else {
-                        String::new()
-                    };
-                    step(out, class, Some(event.finished_at), label, &detail, &chip);
-                }
-            }
-        } else {
-            let estimate = match self.stage {
-                Stage::Queued { estimate, .. } => format!("Estimated in {}", duration(estimate)),
-                _ => String::new(),
-            };
-            step(
-                out,
-                "future",
-                None,
-                &format!("Land on {}", escape(&repo.branch)),
-                &estimate,
-                "",
-            );
-        }
-        out.push_str("</ol>");
-    }
-
-    fn render_build(
-        &self,
-        out: &mut String,
-        name: &RepoName,
-        repo: &RepoView,
-        number: u64,
-        now: u64,
-    ) {
-        let Some(built) = self.built else {
-            match self.stage {
-                Stage::Finished(event) => {
-                    if let Some(at) = event.built_at {
-                        step(out, "waiting", Some(at), "Queue build started", "", "");
-                    }
-                }
-                _ => step(
-                    out,
-                    "future",
-                    None,
-                    "Build on a merge-queue branch",
-                    &format!(
-                        "The same checks, on the PR rebased onto {} with the PRs ahead",
-                        escape(&repo.branch)
-                    ),
-                    "",
-                ),
-            }
-            return;
-        };
-        let mut meta = format!(
-            r#"<span class="mono">merge-queue/{number}</span> {}"#,
-            sha_link(repo, name, &built.sha)
-        );
-        let report = build_checks(Some(built));
-        let (class, at, label) = match report.map(|c| (c.state, c.at)) {
-            Some((CheckState::Passed, at)) => {
-                meta.push_str(&elapsed(built.at, at));
-                ("passed", Some(at), "Queue build passed")
-            }
-            Some((CheckState::Failed, at)) => {
-                meta.push_str(&elapsed(built.at, at));
-                if let Stage::Finished(event) = self.stage
-                    && failed_chip(event).is_none()
-                {
-                    write!(meta, " · {}", reason(&event.reason)).unwrap();
-                }
-                ("failed", Some(at), "Removed: queue build failed")
-            }
-            _ => match self.stage {
-                Stage::Queued { index, .. } => {
-                    write!(
-                        meta,
-                        " · now position {} of {}",
-                        index + 1,
-                        repo.entries.len()
-                    )
-                    .unwrap();
-                    ("running", built.at, "Building in the queue")
-                }
-                _ => ("waiting", built.at, "Queue build started"),
-            },
-        };
-        let end = match self.stage {
-            Stage::Finished(event) => event.finished_at,
-            _ => now,
-        };
-        step(out, class, at, label, &meta, &chips(report, built.at, end));
-    }
-}
-
-fn step(out: &mut String, class: &str, at: Option<u64>, label: &str, meta: &str, body: &str) {
-    let time = at.and_then(datetime).map_or_else(
-        || "<span></span>".into(),
-        |t| {
-            format!(
-                r#"<time datetime="{}" title="{} UTC">{}</time>"#,
-                t.to_rfc3339(),
-                t.format("%Y-%m-%d %H:%M"),
-                t.format("%H:%M")
-            )
-        },
-    );
-    let meta = if meta.is_empty() {
-        String::new()
-    } else {
-        format!(r#"<div class="meta">{meta}</div>"#)
-    };
-    write!(out, r#"<li class="{class}">{time}<span class="mark"></span><div><div class="what">{label}</div>{meta}{body}</div></li>"#).unwrap();
-}
-
-fn elapsed(start: Option<u64>, finish: u64) -> String {
-    start
-        .and_then(|at| finish.checked_sub(at))
-        .map_or_else(String::new, |secs| format!(" · {}", duration(secs)))
+fn is_running(status: &str) -> bool {
+    matches!(status, "pending" | "running")
 }
 
 fn pr_title(number: u64, pr: Option<&PrInfo>) -> String {
@@ -974,55 +505,39 @@ fn pr_title(number: u64, pr: Option<&PrInfo>) -> String {
 }
 
 fn pr_number(name: &RepoName, number: u64) -> String {
-    format!(r#"<a class="pr" href="/{name}/pulls/{number}">#{number}</a>"#)
+    format!("<a class=\"pr\" href=\"/{name}/pulls/{number}\">#{number}</a>")
 }
 
 fn pr_author(pr: Option<&PrInfo>) -> String {
     pr.map_or_else(|| "unknown author".into(), |pr| escape(&pr.author))
 }
 
-fn sha_link(repo: &RepoView, name: &RepoName, sha: &str) -> String {
-    let url = append(&repo.gitea, &[&name.owner, &name.name, "commit", sha]);
-    let label = escape(&sha.chars().take(8).collect::<String>());
-    external_link(url.as_str(), &format!("{label}{ARROW}"), "pr sha").unwrap_or(label)
+fn timestamp(value: &Option<String>) -> Option<u64> {
+    DateTime::parse_from_rfc3339(value.as_deref()?)
+        .ok()?
+        .timestamp()
+        .try_into()
+        .ok()
 }
 
-fn datetime(unix: u64) -> Option<DateTime<Utc>> {
-    DateTime::from_timestamp(unix.try_into().ok()?, 0)
-}
-
-fn absolute_time(unix: u64) -> String {
-    datetime(unix).map_or_else(String::new, |t| {
-        format!(
-            r#"<span class="mono">{} UTC</span>"#,
-            t.format("%Y-%m-%d %H:%M")
-        )
-    })
-}
-
-fn ago(at: u64, now: u64) -> String {
-    format!("{} ago", duration(now.saturating_sub(at)))
+fn time(unix: u64) -> String {
+    DateTime::from_timestamp(unix.try_into().unwrap_or(i64::MAX), 0).map_or_else(
+        || "at an unknown time".into(),
+        |t| {
+            format!(
+                "<span class=\"mono\">{}</span>",
+                t.format("%Y-%m-%d %H:%M UTC")
+            )
+        },
+    )
 }
 
 fn duration(secs: u64) -> String {
     match secs {
         0..60 => format!("{secs} sec"),
         60..3600 => format!("{} min", secs / 60),
-        3600..DAY => format!("{} h", secs / 3600),
-        _ => format!("{} d", secs / DAY),
-    }
-}
-
-fn duration_range(lo: u64, hi: u64) -> String {
-    let (lo, hi) = (duration(lo), duration(hi));
-    if lo == hi {
-        return lo;
-    }
-    let (value, unit) = lo.split_once(' ').unwrap();
-    if hi.ends_with(unit) {
-        format!("{value}–{hi}")
-    } else {
-        format!("{lo}–{hi}")
+        3600..86400 => format!("{} h", secs / 3600),
+        _ => format!("{} d", secs / 86400),
     }
 }
 
@@ -1062,148 +577,9 @@ fn escape(text: &str) -> String {
     }
     escaped
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use serde_json::{from_value, json};
-
-    fn entry(number: u64, at: u64) -> Entry {
-        from_value(json!({
-            "number": number, "head": "abc12345678", "base": "main", "user_id": 1,
-            "username": "<requester>", "strategy": "rebase", "command": number,
-            "requested_at": at, "pr": { "title": "<script>", "author": "A & B", "html_url": "javascript:alert(1)" },
-        })).unwrap()
-    }
-
-    fn event(number: u64, outcome: &str, at: u64, reason: &str) -> Event {
-        from_value(
-            json!({ "number": number, "outcome": outcome, "finished_at": at, "reason": reason }),
-        )
-        .unwrap()
-    }
-
-    fn repo_view() -> RepoView {
-        RepoView {
-            gitea: Url::parse("https://git.example.test/gitea/").unwrap(),
-            full_name: "Owner/repo".into(),
-            branch: "main".into(),
-            entries: vec![],
-            waiting: vec![],
-            history: vec![],
-        }
-    }
-
-    #[test]
-    fn queue_separates_waiting_and_admitted_rows_and_dates_them_correctly() {
-        let name = RepoName::parse("owner/repo").unwrap();
-        let now = 300;
-        let mut repo = repo_view();
-        let mut queued = entry(1, 60);
-        queued.journey.queued_at = Some(240);
-        repo.entries.push(queued);
-        let mut waiting = entry(2, 180);
-        waiting.journey.head_checks = Some(CheckReport::new(
-            &waiting.head,
-            &queue::Check::Missing(vec!["hidden".into()]),
-            &[],
-            now,
-        ));
-        repo.waiting.push(waiting.clone());
-        waiting.number = 3;
-        let status = crate::gitea::Status {
-            context: "ci<&>".into(),
-            status: "running".into(),
-            target_url: "https://ci.example.test/?x=1&y=2".into(),
-            ..Default::default()
-        };
-        waiting.journey.head_checks = Some(CheckReport::new(
-            &waiting.head,
-            &queue::Check::Waiting,
-            &[status],
-            now,
-        ));
-        repo.waiting.push(waiting);
-        let mut rendered = String::new();
-        repo_box(&mut rendered, &name, &repo, false, now);
-        assert!(rendered.contains("1 queued · 2 waiting for PR checks"));
-        let (queue, waiting) = rendered.split_once(r#"<li class="divider">"#).unwrap();
-        assert!(queue.contains("queued 1 min ago"));
-        assert!(!queue.contains("queued 4 min ago"));
-        assert!(waiting.contains("queued 2 min ago"));
-        assert_eq!(waiting.matches("pos unranked").count(), 2);
-        assert!(waiting.contains("Checks not started") && waiting.contains("Checks running"));
-        assert_eq!(waiting.matches(r#"<ul class="checks">"#).count(), 1);
-        assert!(waiting.contains("ci&lt;&amp;&gt;") && waiting.contains("?x=1&amp;y=2"));
-        assert!(queue.contains("&lt;script&gt;"));
-        assert!(!rendered.contains("javascript:"));
-    }
-
-    #[test]
-    fn recent_outcomes_interleave_and_the_home_counts_only_the_last_day() {
-        let name = RepoName::parse("owner/repo").unwrap();
-        let now = 150000;
-        let mut repo = repo_view();
-        repo.history = vec![
-            event(1, "removed", now - DAY, "Old reason"),
-            event(
-                2,
-                "turned_away",
-                now - 1680,
-                "required check `ci/<build>` failure",
-            ),
-            event(
-                3,
-                "landed",
-                now - 900,
-                "Landed in 0123456789abcdef0123456789abcdef01234567",
-            ),
-            event(4, "cancelled", now - 600, "Cancelled by <bob>"),
-        ];
-        let mut page = String::new();
-        repo_box(&mut page, &name, &repo, false, now);
-        assert!(page.find("Cancelled</span>").unwrap() < page.find("Landed</span>").unwrap());
-        assert!(page.find("Landed</span>").unwrap() < page.find("Turned away</span>").unwrap());
-        assert!(page.contains("28 min ago · never queued"));
-        assert!(page.contains("by &lt;bob&gt;") && page.contains("ci/&lt;build&gt;"));
-        assert!(page.contains("/gitea/owner/repo/commit/0123456789abcdef0123456789abcdef01234567"));
-        assert!(!page.contains("Old reason"));
-        assert!(page.contains("/owner/repo/history"));
-        page.clear();
-        repo_box(&mut page, &name, &repo, true, now);
-        for label in ["1 landed", "1 turned away", "1 cancelled"] {
-            assert!(page.contains(label));
-        }
-        assert!(!page.contains("1 removed"));
-        page.clear();
-        events(&mut page, &name, &repo, &repo.outcomes(), now);
-        assert!(page.contains("Old reason"));
-    }
-
-    #[tokio::test]
-    async fn pull_keeps_each_attempt_and_renders_future_steps_only_for_active_attempts() {
-        let name = RepoName::parse("owner/repo").unwrap();
-        let mut repo = repo_view();
-        repo.waiting.push(entry(42, 40));
-        repo.history
-            .push(event(42, "removed", 30, "merge conflict"));
-        let view = pull("reader", &name, &repo, 42, 60);
-        let text = String::from_utf8(
-            axum::body::to_bytes(view.into_body(), usize::MAX)
-                .await
-                .unwrap()
-                .to_vec(),
-        )
-        .unwrap();
-        let (_, attempts) = text.split_once("Attempt 2").unwrap();
-        let (active, finished) = attempts.split_once("Attempt 1").unwrap();
-        assert!(active.contains("Queued by &lt;requester&gt;"));
-        assert!(active.contains("/commit/abc12345678"));
-        assert_eq!(active.matches(r#"class="future""#).count(), 3);
-        assert!(finished.contains("merge conflict"));
-        assert!(!finished.contains(r#"class="future""#));
-    }
 
     #[test]
     fn landing_estimates_wait_for_both_the_build_and_the_entry_ahead() {
@@ -1230,6 +606,10 @@ mod tests {
         assert_eq!(
             external_link("https://example.test/?x=1&y=2", "&lt;x&gt;", "").unwrap(),
             "<a href=\"https://example.test/?x=1&amp;y=2\">&lt;x&gt;</a>"
+        );
+        assert_eq!(
+            external_link("https://example.test", "Build", "btn btn-outline").unwrap(),
+            "<a href=\"https://example.test/\" class=\"btn btn-outline\">Build</a>"
         );
     }
 }

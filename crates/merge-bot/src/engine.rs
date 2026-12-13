@@ -255,16 +255,35 @@ impl Git {
                         .iter()
                         .filter_map(|h| h.strip_prefix(b"parent "))
                         .collect();
-                    let [old_parent] = parents.as_slice() else {
-                        return Ok(Applied::Rejected(
-                            "rebase requires linear PR history".into(),
-                        ));
+                    let old_parent = match parents.as_slice() {
+                        [old_parent] => std::str::from_utf8(old_parent)?,
+                        [first, second] => {
+                            let recorded = headers
+                                .iter()
+                                .find_map(|h| h.strip_prefix(b"tree "))
+                                .context("missing tree")?;
+                            // Check the original parents, so the queue tip cannot mask a merge edit.
+                            let merged = self.tree(
+                                std::str::from_utf8(first)?,
+                                std::str::from_utf8(second)?,
+                                None,
+                            )?;
+                            if matches!(merged, Applied::Commit(tree) if tree.as_bytes() == recorded)
+                            {
+                                continue;
+                            }
+                            return Ok(Applied::Rejected(format!(
+                                "cannot rebase merge commit {original}: a clean merge of its parents does not reproduce its tree"
+                            )));
+                        }
+                        _ => {
+                            return Ok(Applied::Rejected(format!(
+                                "cannot rebase commit {original} with {} parents",
+                                parents.len()
+                            )));
+                        }
                     };
-                    let tree = match self.tree(
-                        &parent,
-                        original,
-                        Some(std::str::from_utf8(old_parent)?),
-                    )? {
+                    let tree = match self.tree(&parent, original, Some(old_parent))? {
                         Applied::Commit(tree) => tree,
                         rejected => return Ok(rejected),
                     };

@@ -127,6 +127,117 @@ fn replay_preserves_two_change_ids_and_raw_author_message_and_other_headers() {
     }
 }
 
+fn tree_oid(git: &Git, sha: &str) -> String {
+    git.text(&["rev-parse", &format!("{sha}^{{tree}}")])
+        .unwrap()
+}
+
+#[test]
+fn rebase_strategies_queue_pr_with_main_update_merge() {
+    let (_tmp, git) = fixture();
+    let base = commit_file(&git, None, "root", "base", None);
+    let main = commit_file(&git, Some(&base), "main", "new main", None);
+    let a = commit_file(&git, Some(&base), "a", "A", Some(FIRST));
+    let b = commit_file(&git, Some(&base), "b", "B", Some(SECOND));
+    let updated_b = commit_file(&git, Some(&main), "b", "B", None);
+    let merge = git
+        .commit(
+            &tree_oid(&git, &updated_b),
+            &[&b, &main],
+            "Merge branch 'main' into feature\n",
+            None,
+        )
+        .unwrap();
+    let expected_a = commit_file(&git, Some(&main), "a", "A", None);
+    let expected_b = commit_file(&git, Some(&expected_a), "b", "B", None);
+
+    for strategy in [Strategy::Rebase, Strategy::RebaseMerge] {
+        let mut tip = main.clone();
+        for (original, head, expected) in [(&a, &a, &expected_a), (&b, &merge, &expected_b)] {
+            let result = applied(&git, strategy, &tip, head);
+            let replay = if strategy == Strategy::RebaseMerge {
+                let replay = git.text(&["rev-parse", &format!("{result}^2")]).unwrap();
+                assert_eq!(
+                    git.text(&["rev-list", "--parents", "-1", &result]).unwrap(),
+                    format!("{result} {tip} {replay}")
+                );
+                assert_eq!(tree_oid(&git, &result), tree_oid(&git, expected));
+                replay
+            } else {
+                result.clone()
+            };
+            assert_eq!(
+                git.text(&["rev-list", "--parents", &format!("{tip}..{replay}")])
+                    .unwrap(),
+                format!("{replay} {tip}")
+            );
+            assert_eq!(tree_oid(&git, &replay), tree_oid(&git, expected));
+            let old = git.raw(original).unwrap();
+            let new = git.raw(&replay).unwrap();
+            let (original_headers, original_message) = parse_commit(&old).unwrap();
+            let (headers, message) = parse_commit(&new).unwrap();
+            assert_eq!(message, original_message);
+            for prefix in [b"author ".as_slice(), b"change-id "] {
+                let expected = original_headers
+                    .iter()
+                    .find(|h| h.starts_with(prefix))
+                    .unwrap();
+                assert!(headers.contains(expected));
+            }
+            tip = result;
+        }
+    }
+}
+
+fn assert_merge_rejected(git: &Git, tip: &str, merge: &str) {
+    for strategy in [Strategy::Rebase, Strategy::RebaseMerge] {
+        let result = git.apply(strategy, tip, &pull(merge)).unwrap();
+        assert!(
+            matches!(&result, Applied::Rejected(reason) if reason.contains(&format!("cannot rebase merge commit {merge}"))),
+            "{strategy:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn rebase_strategies_reject_merge_with_extra_edit() {
+    let (_tmp, git) = fixture();
+    let base = commit_file(&git, None, "root", "base", None);
+    let main = commit_file(&git, Some(&base), "main", "new main", None);
+    let pr = commit_file(&git, Some(&base), "pr", "feature", Some(FIRST));
+    let updated = commit_file(&git, Some(&main), "pr", "feature", None);
+    let edited = commit_file(&git, Some(&updated), "extra", "merge edit", None);
+    let merge = git
+        .commit(
+            &tree_oid(&git, &edited),
+            &[&pr, &main],
+            "Edited merge\n",
+            None,
+        )
+        .unwrap();
+    assert_merge_rejected(&git, &main, &merge);
+}
+
+#[test]
+fn rebase_strategies_reject_merge_with_conflict_resolution() {
+    let (_tmp, git) = fixture();
+    let base = commit_file(&git, None, "root", "base", None);
+    let main = commit_file(&git, Some(&base), "root", "main", None);
+    let pr = commit_file(&git, Some(&base), "root", "feature", Some(FIRST));
+    let resolved = commit_file(&git, Some(&main), "root", "resolved", None);
+    let merge = git
+        .commit(
+            &tree_oid(&git, &resolved),
+            &[&pr, &main],
+            "Resolved merge\n",
+            None,
+        )
+        .unwrap();
+    // The revert lets the PR commit replay, isolating the conflict in the original merge.
+    let tip = commit_file(&git, Some(&main), "root", "base", None);
+    assert_merge_rejected(&git, &tip, &merge);
+}
+
 #[test]
 fn squash_uses_oldest_id_and_poster_and_merge_keeps_original_parents() {
     let (_tmp, git) = fixture();

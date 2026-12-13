@@ -17,12 +17,8 @@ max_speculative = 5             # optional, positive, defaults to 5
 The supported Gitea strategies are `merge`, `rebase`, `rebase-merge` and `squash`.
 Comment `@<bot-login> <strategy>` on a PR to queue it, or `@<bot-login> cancel`
 to remove it. A duplicate enqueue is refused; cancel first to change strategy.
-The bot first waits for the PR head's checks without reserving a queue position.
-It turns away failed PRs and appends passing PRs to the back of the queue. A
-head change in either stage requires a fresh enqueue after review. CI should
-report statuses on both the PR head and pushes to `merge-queue/*`, using the
-same required status patterns for both. The default branch advances only by a
-fast-forward to a tested queue commit.
+CI should test pushes to `merge-queue/*` and report statuses on those exact
+commits. The default branch advances only by a fast-forward to a tested commit.
 Beside each `merge-queue/N` the bot keeps `refs/merge-queue/N/base` at the commit
 that branch is built on, so `base..merge-queue/N` is exactly what PR N adds.
 
@@ -67,8 +63,11 @@ part of the deployment contract.
 
 ### Git and recovery
 
-Rebase strategies require linear PR history. Replayed commits preserve their
-original author, message and `change-id` header, and lose invalidated signatures.
+Rebase strategies replay only non-merge commits. A two-parent merge is skipped
+if a clean merge of its original parents reproduces its tree exactly; other
+merges are rejected rather than risking the loss of merge edits or conflict
+resolutions. Replayed commits preserve their original author, message and
+`change-id` header, and lose invalidated signatures.
 A squash uses the PR poster as author and the oldest PR commit's `change-id`
 (or the oldest commit carrying one if earlier commits lack it); it has no such
 header if none of the PR commits do. Original commits in a merge keep their IDs;
@@ -76,10 +75,5 @@ the merge commit itself gets none.
 
 Queue state and a bare Git repository live under `STATE_DIR/<owner>/<name>/`.
 State updates use atomic rename. If `queue.json` is missing, the bot restores
-waiting PRs, queue order and any recorded outcomes from its own acknowledgements,
-and refreshes existing queue refs before using any queue CI results. Older
-acknowledgements still restore queued PRs, but did not record journey details.
-
-The web UI shows each PR's retained attempts and the last 24 hours of outcomes
-per repository. Full history keeps up to 300 outcomes per repository, including
-those older than 24 hours, and uses the same access check as the queue.
+the queue from its own acknowledgements and refreshes existing queue refs before
+using any CI results.

@@ -162,7 +162,7 @@ def change_ids(sha):
 sequence = 0
 
 
-def make_pr(changes, *, approve=True, user="alice", head_status="success"):
+def make_pr(changes, *, approve=True, user="alice"):
     global sequence
     sequence += 1
     head = f"feature-{sequence}"
@@ -197,8 +197,6 @@ def make_pr(changes, *, approve=True, user="alice", head_status="success"):
             body={"event": "APPROVED", "body": "Reviewed"},
         )
         assert review["state"] == "APPROVED" and review["official"], review
-    if head_status is not None:
-        status(tip, head_status, event="pull_request")
     return number, ids
 
 
@@ -276,14 +274,12 @@ def absent(sha, file):
     )
 
 
-def status(
-    sha, state, target_url="https://ci.example.test/result", *, event="push"
-):
+def status(sha, state, target_url="https://ci.example.test/result"):
     api(
         f"{REPO}/statuses/{sha}",
         method="POST",
         body={
-            "context": f"ci/test ({event})",
+            "context": "ci/test",
             "state": state,
             "target_url": target_url,
         },
@@ -455,8 +451,7 @@ def web_scenarios(number):
         assert get_web(anon, path) == (code, body)
     repo = "/admin/queue"
     pr = f"{repo}/pulls/{number}"
-    history = f"{repo}/history"
-    for path in (repo, pr, history, "/does/not/exist", "/logout"):
+    for path in (repo, pr, "/does/not/exist", "/logout"):
         assert get_web(anon, path) == (code, body)
 
     for params in ({"state": "wrong"}, {}):
@@ -484,14 +479,7 @@ def web_scenarios(number):
     code, page = get_web(reader, repo)
     assert code == 200 and title in page
     code, page = get_web(reader, pr)
-    assert code == 200 and title in page and b"est. lands in" in page
-    assert (
-        b"PR checks passed" in page
-        and b"joined the queue at position 1" in page
-    )
-    assert b"ci/test (pull_request)" in page
-    code, page = get_web(reader, history)
-    assert code == 200 and b"History</h2>" in page
+    assert code == 200 and title in page and b"Est. lands in" in page
     assert b"Not in the queue" in get_web(reader, f"{repo}/pulls/999999")[1]
 
     outsider, _ = login("outsider")
@@ -502,12 +490,9 @@ def web_scenarios(number):
     for path in (
         repo,
         pr,
-        history,
         "/nosuchowner/x",
         "/admin/doesnotexist/pulls/1",
-        "/admin/doesnotexist/history",
         "/outsider/untracked",
-        "/outsider/untracked/history",
     ):
         assert get_web(outsider, path) == nonexistent
 
@@ -662,14 +647,14 @@ def setup():
             "enable_push_whitelist": True,
             "push_whitelist_usernames": ["merge-bot"],
             "enable_status_check": True,
-            "status_check_contexts": ["ci/test (*)"],
+            "status_check_contexts": ["ci/test"],
             "required_approvals": 1,
         },
     )
     assert protection["rule_name"] == "main", protection
     assert protection["push_whitelist_usernames"] == ["merge-bot"]
     assert protection["required_approvals"] == 1
-    assert protection["status_check_contexts"] == ["ci/test (*)"]
+    assert protection["status_check_contexts"] == ["ci/test"]
     assert api(f"{REPO}/branch_protections", token=token)[0] == protection
     assert (
         api(f"{REPO}/collaborators/alice/permission", token=token)[
@@ -733,14 +718,14 @@ def queue_scenarios():
     rendered = render(ack)
     assert "merge-bot/v1" not in rendered
     assert "enqueue" not in rendered
-    assert "Waiting for PR checks" in rendered
+    assert "Queued with strategy" in rendered
     tip = queued(first)
     viewer = web_scenarios(first)
     pr_path = f"/admin/queue/pulls/{first}"
     # Gitea Actions reports run links relative to Gitea.
     status(tip, "pending", "/admin/queue/actions/runs/1")
     wait_for(
-        lambda: b'<span class="name">ci/test (push)</span>'
+        lambda: b'<span class="name">ci/test</span>'
         in (page := get_web(viewer, pr_path)[1])
         and b'<span class="state">Running' in page,
         "running check in UI",
@@ -753,8 +738,7 @@ def queue_scenarios():
     status(tip, "success")
     landed(first, tip)
     wait_for(
-        lambda: b"Landed on main as" in get_web(viewer, pr_path)[1]
-        and b"Queue build passed" in get_web(viewer, pr_path)[1],
+        lambda: b"Landed in " in get_web(viewer, pr_path)[1],
         "landed outcome in UI",
     )
     assert branch("main") == tip
@@ -762,11 +746,8 @@ def queue_scenarios():
     assert change_ids(git("rev-parse", f"{tip}^")) == ids[:1]
     drained()
 
-    pr_check_scenarios(viewer)
-    tip = branch("main")
-
     print(
-        "2: three branches tested in parallel, land in queue order",
+        "2: three branches tested in parallel, land in enqueue order",
         flush=True,
     )
     a, _ = make_pr([("two-a", "a")])
@@ -814,13 +795,11 @@ def queue_scenarios():
     status(sc, "success")
     status(sb, "failure")
     assert "https://ci.example.test/result" in comment(
-        b, "required check `ci/test (push)` failure"
+        b, "required check `ci/test` failure"
     )
     wait_for(
-        lambda: b"Removed: queue build failed"
-        in (page := get_web(viewer, f"/admin/queue/pulls/{b}")[1])
-        and b'href="https://ci.example.test/result" class="chip failed"'
-        in page,
+        lambda: b"View failed build"
+        in get_web(viewer, f"/admin/queue/pulls/{b}")[1],
         "removed outcome in UI",
     )
     rebuilt = queued(c, sc)
@@ -849,128 +828,6 @@ def queue_scenarios():
     status(sa, "success")
     landed(a, sa)
     assert branch("main") == sa and content(sa, "four") == "a"
-    drained()
-
-
-def pr_check_scenarios(viewer):
-    print(
-        "PR checks: pending, turned away, admitted at the back, and cancelled",
-        flush=True,
-    )
-    repo = "/admin/queue"
-    waiting, _ = make_pr([("waiting-file", "waiting")], head_status=None)
-    failing, _ = make_pr([("failing-file", "failing")], head_status="pending")
-    ahead, _ = make_pr([("ahead-file", "ahead")])
-    cancelled, _ = make_pr([("cancelled-file", "cancelled")], head_status=None)
-    waiting_path = f"{repo}/pulls/{waiting}"
-    failed_path = f"{repo}/pulls/{failing}"
-    waiting_head = pull(waiting)["head"]["sha"]
-    for number in (waiting, failing, cancelled, ahead):
-        command(number, "rebase")
-        comment(number, "Waiting for PR checks before joining")
-    sa = queued(ahead)
-    wait_for(
-        lambda: b"Checks not started" in (page := get_web(viewer, repo)[1])
-        and b"Checks running" in page
-        and b"3 waiting for PR checks" in page,
-        "unranked PRs with missing and pending checks",
-    )
-    missing_page = get_web(viewer, waiting_path)[1]
-    assert b"Not in the queue yet" in missing_page
-    assert b'<ul class="checks">' not in missing_page
-    status(
-        waiting_head,
-        "pending",
-        "/admin/queue/actions/runs/2",
-        event="pull_request",
-    )
-    wait_for(
-        lambda: b"Join the back of the queue"
-        in (page := get_web(viewer, waiting_path)[1])
-        and b"ci/test (pull_request)" in page
-        and b'<span class="state">Running' in page,
-        "pending PR checks in journey",
-    )
-    assert refs("refs/heads/merge-queue/*") == {
-        f"refs/heads/merge-queue/{ahead}": sa
-    }
-    absent(sa, "waiting-file")
-    absent(sa, "failing-file")
-
-    status(
-        pull(failing)["head"]["sha"],
-        "failure",
-        "/admin/queue/actions/runs/3",
-        event="pull_request",
-    )
-    turned = comment(
-        failing,
-        "Turned away before entering the merge queue: required check `ci/test (pull_request)` failure",
-    )
-    assert f"{URL}/admin/queue/actions/runs/3" in turned
-    wait_for(
-        lambda: b"Turned away: PR checks failed"
-        in (page := get_web(viewer, failed_path)[1])
-        and b"never entered the queue" in page
-        and b'class="chip failed"' in page,
-        "turned-away journey",
-    )
-    assert "PR checks passed: joined" not in "\n".join(
-        item["body"]
-        for item in api(f"{REPO}/issues/{failing}/comments")
-        if item["user"]["login"] == "merge-bot"
-    )
-    assert refs("refs/heads/merge-queue/*") == {
-        f"refs/heads/merge-queue/{ahead}": sa
-    }
-    assert not pull(failing)["merged"]
-
-    command(cancelled, "cancel", "bob")
-    comment(cancelled, "Cancelled: stopped waiting for PR checks")
-    assert not branch(f"merge-queue/{cancelled}")
-    wait_for(
-        lambda: b"Last 24 hours" in (page := get_web(viewer)[1])
-        and b"1 turned away" in page
-        and b"1 cancelled" in page
-        and b"1 landed" in page,
-        "home tally of recent outcomes",
-    )
-    page = get_web(viewer, repo)[1]
-    assert (
-        b"never queued" in page
-        and b"by bob" in page
-        and b"Full history" in page
-    )
-    code, page = get_web(viewer, f"{repo}/history")
-    assert code == 200 and page.index(b"by bob") < page.index(b"never queued")
-    assert (
-        f'href="{URL}/admin/queue/actions/runs/3" class="chip failed"'.encode()
-        in page
-    )
-
-    status(waiting_head, "success", event="pull_request")
-    comment(waiting, "PR checks passed: joined the merge queue at position 2")
-    sw = queued(waiting)
-    assert branch(f"merge-queue/{ahead}") == sa
-    assert content(sw, "ahead-file") == "ahead"
-    assert content(sw, "waiting-file") == "waiting"
-    absent(sw, "failing-file")
-    status(sw, "success")
-    assert not pull(waiting)["merged"]
-    status(sa, "success")
-    landed(ahead, sa)
-    landed(waiting, sw)
-    wait_for(
-        lambda: b"PR checks passed"
-        in (page := get_web(viewer, waiting_path)[1])
-        and b"Queue build passed" in page
-        and b"Landed on main as" in page,
-        "completed journey for admitted PR",
-    )
-    assert (
-        f'href="{URL}/admin/queue/commit/{sw}"'.encode()
-        in get_web(viewer, f"{repo}/history")[1]
-    )
     drained()
 
 
@@ -1083,33 +940,6 @@ def change_scenarios(token):
     assert branch("main") == rebuilt and content(rebuilt, "five-b") == "b"
     drained()
 
-    print("A waiting PR's replacement head needs a fresh enqueue", flush=True)
-    waiting, _ = make_pr([("replacement", "old")], head_status="pending")
-    command(waiting, "rebase")
-    comment(waiting, "Waiting for PR checks before joining")
-    head = pull(waiting)["head"]
-    replacement = raw_commit(
-        head["sha"], "replacement", "new", "replace waiting head", "x" * 32
-    )
-    git("push", "--quiet", GIT_URL, f"{replacement}:refs/heads/{head['ref']}")
-    comment(waiting, "PR head changed; enqueue again after review")
-    status(head["sha"], "success", event="pull_request")
-    assert not branch(f"merge-queue/{waiting}")
-    wait_for(lambda: pull(waiting)["mergeable"], "replacement head checked")
-    api(
-        f"{REPO}/pulls/{waiting}/reviews",
-        user="bob",
-        method="POST",
-        body={"event": "APPROVED", "body": "Reviewed replacement"},
-    )
-    status(replacement, "success", event="pull_request")
-    command(waiting, "rebase")
-    rebuilt = queued(waiting)
-    assert content(rebuilt, "replacement") == "new"
-    status(rebuilt, "success")
-    landed(waiting, rebuilt)
-    drained()
-
     print("6: movement of main outside the bot rebuilds the queue", flush=True)
     a, _ = make_pr([("six", "a")])
     command(a, "rebase")
@@ -1146,11 +976,8 @@ def change_scenarios(token):
     assert content(sa, "seven-a") == "a"
     drained()
 
-    waiting, _ = make_pr([("seven-waiting", "pending")], head_status="pending")
     a, _ = make_pr([("seven-b", "a")])
     b, _ = make_pr([("seven-c", "b")])
-    command(waiting, "rebase")
-    comment(waiting, "Waiting for PR checks before joining")
     command(a, "rebase")
     command(b, "squash")
     sa, sb = [queued(n) for n in (a, b)]
@@ -1161,11 +988,7 @@ def change_scenarios(token):
     run("systemctl", "start", "merge-bot.service")
     rebuilt_a, rebuilt_b = queued(a, sa), queued(b, sb)
     assert state.exists()
-    assert not branch(f"merge-queue/{waiting}")
-    absent(rebuilt_b, "seven-waiting")
     assert observe(rebuilt_b, "rev-parse", f"{rebuilt_b}^") == rebuilt_a
-    status(pull(waiting)["head"]["sha"], "failure", event="pull_request")
-    comment(waiting, "Turned away before entering the merge queue")
     status(rebuilt_a, "success")
     status(rebuilt_b, "success")
     landed(a, rebuilt_a)

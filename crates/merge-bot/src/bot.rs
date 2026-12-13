@@ -3,10 +3,10 @@ use crate::gitea::{
     Api, Branch, CombinedStatus, Comment, PullRequest, Repo, RepoName, Status, User, append,
 };
 use crate::policy::{self, Config, Rules};
-use crate::queue::{self, Action, Built, Check, CheckReport, CheckState, Entry, Failure, Journey};
+use crate::queue::{self, Action, Built, Check, Entry, Failure};
 use crate::remote::{Queue, Remote, email};
-use crate::state::{Ack, Active, Landing, Notice, Outcome, Pending, State};
-use crate::web::{RepoView, Snapshots};
+use crate::state::{Ack, Notice, Outcome, Pending, State};
+use crate::web::{ChecksView, RepoView, Snapshots};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -27,7 +27,8 @@ struct Poll<'a> {
     remote: Remote,
     path: PathBuf,
     state: State,
-    repo: Option<(String, String)>,
+    branch: Option<String>,
+    checks: BTreeMap<u64, ChecksView>,
 }
 
 impl Bot {
@@ -71,23 +72,20 @@ impl Bot {
             remote,
             state: State::load(&path)?.unwrap_or_default(),
             path,
-            repo: None,
+            branch: None,
+            checks: BTreeMap::new(),
         };
         let result = poll.run().await;
         if let Some(snapshots) = &self.snapshots
-            && let Some((full_name, branch)) = poll.repo.or_else(|| {
-                poll.state
-                    .base
-                    .map(|(branch, _)| (name.to_string(), branch))
-            })
+            && let Some(branch) = poll
+                .branch
+                .or_else(|| poll.state.base.map(|(branch, _)| branch))
         {
             let view = RepoView {
-                gitea: self.api.base.clone(),
-                full_name,
                 branch,
                 entries: poll.state.entries,
-                waiting: poll.state.waiting,
                 history: poll.state.history,
+                checks: poll.checks,
             };
             snapshots
                 .write()
@@ -109,7 +107,7 @@ impl Poll<'_> {
         let repo = self.repo().await;
         let base = match &repo {
             Ok(repo) => {
-                self.repo = Some((repo.full_name.clone(), repo.default_branch.clone()));
+                self.branch = Some(repo.default_branch.clone());
                 self.remote.fetch(&repo.default_branch)
             }
             Err(error) => Err(anyhow::anyhow!("cannot read Gitea repository: {error:#}")),
@@ -137,9 +135,7 @@ impl Poll<'_> {
             }
         }
         self.save()?;
-        let (repo, base) = (repo?, base?);
-        self.admit(&repo).await?;
-        self.reconcile(&repo, &base).await
+        self.reconcile(&repo?, &base?).await
     }
 
     fn notice(&self, number: u64, ack: &Ack, text: &str) -> Result<Notice> {
@@ -299,29 +295,26 @@ impl Poll<'_> {
         pr: &PullRequest,
     ) -> Result<(Ack, String)> {
         policy::require_write(self.api(), self.name, user).await?;
-        let active = self.state.find(number).context("PR is not queued")?;
-        let entry = self.state.entry_mut(active);
-        entry.pr = Some(pr.into());
-        let key = entry.command;
-        let event = self.state.finish(
-            active,
+        let index = self
+            .state
+            .entries
+            .iter()
+            .position(|e| e.number == number)
+            .context("PR is not queued")?;
+        self.state.entries[index].pr = Some(pr.into());
+        self.state.finish(
+            index,
             Outcome::Cancelled,
             format!("Cancelled by {}", user.login),
             None,
-            None,
         );
         tracing::info!(repo = %self.name, pr = number, user = user.login, "cancelled PR");
-        let text = match active {
-            Active::Waiting(_) => "Cancelled: stopped waiting for PR checks.",
-            Active::Queued(_) => "Cancelled: removed from the merge queue.",
-        };
         Ok((
-            Ack::Finish {
-                key,
+            Ack::Remove {
+                key: command,
                 command: Some(command),
-                event: Box::new(event),
             },
-            text.into(),
+            "Cancelled: removed from the merge queue.".into(),
         ))
     }
 
@@ -353,7 +346,7 @@ impl Poll<'_> {
             .await?;
         rules.check_outdated(&self.remote.git, base, pr)?;
         ensure!(
-            self.state.find(number).is_none(),
+            !self.state.entries.iter().any(|e| e.number == number),
             "PR is already queued; cancel before changing strategy"
         );
         validate_sha(&pr.head.sha)?;
@@ -366,135 +359,55 @@ impl Poll<'_> {
             strategy,
             command,
             built: None,
-            journey: Journey {
-                requested_at: Some(queue::now()),
-                ..Journey::default()
-            },
-            pr: Some(pr.into()),
+            queued_at: Some(queue::now()),
+            pr: None,
         };
-        self.state.waiting.push(entry.clone());
-        tracing::info!(repo = %self.name, pr = number, strategy = verb, "waiting for PR checks");
+        self.state.entries.push(Entry {
+            pr: Some(pr.into()),
+            ..entry.clone()
+        });
+        tracing::info!(repo = %self.name, pr = number, strategy = verb, "queued PR");
         Ok((
-            Ack::Waiting {
+            Ack::Enqueue {
                 entry: Box::new(entry),
             },
-            format!(
-                "Queued with strategy `{verb}`. Waiting for PR checks before joining the merge queue."
-            ),
+            format!("Queued with strategy `{verb}`."),
         ))
     }
 
-    async fn admit(&mut self, repo: &Repo) -> Result<()> {
-        if self.state.waiting.is_empty() {
-            return Ok(());
-        }
-        let rules = Rules::load(self.api(), self.name, &repo.default_branch).await;
-        if let Err(error) = &rules {
-            tracing::warn!(repo = %self.name, %error, "cannot load required PR checks");
-        }
-        let mut i = 0;
-        while let Some(entry) = self.state.waiting.get(i) {
-            let number = entry.number;
-            let active = Active::Waiting(i);
-            let pr = match self.pull(number).await {
-                Ok(Some(pr)) => pr,
-                Ok(None) => {
-                    self.remove(active, "PR no longer exists", None, false)
-                        .await?;
-                    continue;
-                }
-                Err(error) => {
-                    tracing::warn!(repo = %self.name, pr = number, %error, "cannot refresh waiting PR");
-                    i += 1;
-                    continue;
-                }
-            };
-            if let Some(reason) = changed(entry, &pr, repo) {
-                self.state.entry_mut(active).pr = Some((&pr).into());
-                self.remove(active, reason, None, pr.open()).await?;
-                continue;
-            }
-            let entry = self.state.entry_mut(active);
-            entry.pr = Some((&pr).into());
-            let sha = entry.head.clone();
-            if let Ok(rules) = &rules {
-                match self.checks(rules, &sha).await {
-                    Ok((check, statuses)) => {
-                        let report = CheckReport::new(&sha, &check, &statuses, queue::now());
-                        if let Some(ack) = self.state.join(i, report) {
-                            let position = self.state.entries.len();
-                            tracing::info!(repo = %self.name, pr = number, position, "joined the merge queue");
-                            self.state.notice = Some(self.notice(number, &ack, &format!(
-                                "PR checks passed: joined the merge queue at position {position}."
-                            ))?);
-                            self.save()?;
-                            self.flush().await?;
-                            continue;
-                        }
-                        if let Check::Failed(failure) = check {
-                            self.remove(active, &failure.reason, failure.target_url, true)
-                                .await?;
-                            continue;
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!(repo = %self.name, pr = number, %error, "cannot check PR head")
-                    }
-                }
-            }
-            i += 1;
-        }
-        self.save()
-    }
-
     async fn eject(&mut self, index: usize, reason: &str, open: bool) -> Result<()> {
-        self.remove(Active::Queued(index), reason, None, open).await
+        self.remove(index, reason, None, open).await
     }
 
     async fn reject_checks(&mut self, index: usize, failure: Failure, open: bool) -> Result<()> {
-        self.remove(
-            Active::Queued(index),
-            &failure.reason,
-            failure.target_url,
-            open,
-        )
-        .await
+        self.remove(index, &failure.reason, failure.target_url, open)
+            .await
     }
 
     async fn remove(
         &mut self,
-        active: Active,
+        index: usize,
         reason: &str,
         target_url: Option<String>,
         open: bool,
     ) -> Result<()> {
-        let entry = self.state.entry_mut(active);
-        let (number, key) = (entry.number, entry.command);
-        let (outcome, label) = match active {
-            Active::Waiting(_) => (
-                Outcome::TurnedAway,
-                "Turned away before entering the merge queue",
-            ),
-            Active::Queued(_) => (Outcome::Removed, "Removed from the merge queue"),
-        };
-        tracing::info!(repo = %self.name, pr = number, reason, "{label}");
-        let target = target_url
-            .as_ref()
-            .map_or_else(String::new, |url| format!(" ({url})"));
-        let event = self
-            .state
-            .finish(active, outcome, reason.to_owned(), target_url, None);
+        let entry = &self.state.entries[index];
+        tracing::info!(repo = %self.name, pr = entry.number, reason, "removed PR from queue");
         if open {
+            let target = target_url
+                .as_ref()
+                .map_or_else(String::new, |url| format!(" ({url})"));
             self.state.notice = Some(self.notice(
-                number,
-                &Ack::Finish {
-                    key,
+                entry.number,
+                &Ack::Remove {
+                    key: entry.command,
                     command: None,
-                    event: Box::new(event),
                 },
-                &format!("{label}: {reason}{target}."),
+                &format!("Removed from the merge queue: {reason}{target}."),
             )?);
         }
+        self.state
+            .finish(index, Outcome::Removed, reason.to_owned(), target_url);
         self.save()?;
         self.flush().await
     }
@@ -514,7 +427,16 @@ impl Poll<'_> {
             };
             self.state.entries[i].pr = Some((&pr).into());
             let entry = &self.state.entries[i];
-            if let Some(reason) = changed(entry, &pr, repo) {
+            let reason = if !pr.open() {
+                Some("PR was closed or merged")
+            } else if pr.head.sha != entry.head {
+                Some("PR head changed; enqueue again after review")
+            } else if pr.base.branch != entry.base || pr.base.branch != repo.default_branch {
+                Some("PR base changed")
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
                 self.eject(i, reason, pr.open()).await?;
                 continue;
             }
@@ -586,7 +508,6 @@ impl Poll<'_> {
                             parent: tip,
                             sha: sha.clone(),
                             at: Some(queue::now()),
-                            checks: None,
                         });
                         tip = sha;
                     }
@@ -621,35 +542,23 @@ impl Poll<'_> {
                 return Ok(());
             }
         };
+        let now = queue::now();
         let mut checks = Vec::new();
-        for index in 0..i {
-            let built = self.state.entries[index].built.as_ref().unwrap();
-            let (check, statuses) = self.checks(&rules, &built.sha).await?;
-            let now = queue::now();
-            let mut report = CheckReport::new(&built.sha, &check, &statuses, now);
-            let check = queue::expire(check, built.at.unwrap_or(now), now);
-            if matches!(check, Check::Failed(_)) {
-                report.state = CheckState::Failed;
+        for entry in &self.state.entries[..i] {
+            let built = entry.built.as_ref().and_then(|b| b.at).unwrap_or(now);
+            let sha = &new.heads[&entry.number];
+            let (check, statuses) = self.checks(&rules, sha).await?;
+            if self.bot.snapshots.is_some() {
+                self.checks
+                    .insert(entry.number, ChecksView::new(sha, &check, &statuses));
             }
-            self.record_build(index, report);
-            checks.push(check);
+            checks.push(queue::expire(check, built, now));
         }
         match queue::decide(&checks) {
-            Action::Wait => self.save(),
+            Action::Wait => Ok(()),
             Action::Eject(i, failure) => self.reject_checks(i, failure, true).await,
             Action::LandFirst => self.land(repo, base).await,
         }
-    }
-
-    fn record_build(&mut self, index: usize, mut report: CheckReport) {
-        let built = self.state.entries[index].built.as_mut().unwrap();
-        if report.state == CheckState::Passed
-            && let Some(previous) = &built.checks
-            && previous.state == CheckState::Passed
-        {
-            report.at = previous.at;
-        }
-        built.checks = Some(report);
     }
 
     async fn checks(&self, rules: &Rules, sha: &str) -> Result<(Check, Vec<Status>)> {
@@ -688,9 +597,11 @@ impl Poll<'_> {
         let failed = matches!(combined.state.as_str(), "failure" | "error");
         let statuses = if failed {
             statuses().await?
-        } else {
+        } else if self.bot.snapshots.is_some() {
             // Display data must not turn a passing check into a failed landing re-check.
             statuses().await.unwrap_or_default()
+        } else {
+            Vec::new()
         };
         let check = match combined.state.as_str() {
             "success" => Check::Passed,
@@ -764,24 +675,21 @@ impl Poll<'_> {
             self.checks(&rules, &sha).await
         }
         .await;
-        let (check, statuses) = match recheck {
-            Ok(result) => result,
+        match recheck {
+            Ok((Check::Passed, _)) => {}
+            Ok((Check::Waiting | Check::Missing(_), _)) => return Ok(()),
+            Ok((Check::Failed(failure), _)) => {
+                return self.reject_checks(0, failure, pr.open()).await;
+            }
             Err(error) => {
                 return self
                     .eject(0, &format!("landing re-check failed: {error:#}"), pr.open())
                     .await;
             }
-        };
-        let (number, command) = (entry.number, entry.command);
-        self.record_build(0, CheckReport::new(&sha, &check, &statuses, queue::now()));
-        match check {
-            Check::Passed => {}
-            Check::Waiting | Check::Missing(_) => return self.save(),
-            Check::Failed(failure) => return self.reject_checks(0, failure, pr.open()).await,
         }
         self.state.pending = Some(Pending {
-            number,
-            command,
+            number: entry.number,
+            command: entry.command,
             branch: latest.default_branch.clone(),
             base: base.into(),
             sha: sha.clone(),
@@ -829,30 +737,21 @@ impl Poll<'_> {
         {
             tracing::warn!(repo = %self.name, pr = number, branch = pr.head.branch, error = %format!("{error:#}"), "cannot delete PR branch");
         }
-        let (key, sha, branch) = (pending.command, pending.sha.clone(), pending.branch.clone());
-        tracing::info!(repo = %self.name, pr = number, sha, "landed PR");
-        self.state.base = Some((branch.clone(), sha.clone()));
-        let ack = if let Some(active) = self.state.find(number) {
-            self.state.entry_mut(active).pr = Some((&pr).into());
-            let event = self.state.finish(
-                active,
-                Outcome::Landed,
-                format!("Landed in {sha}"),
-                None,
-                Some(Landing {
-                    branch,
-                    sha: sha.clone(),
-                }),
-            );
-            Ack::Finish {
-                key,
+        self.state.notice = Some(self.notice(
+            number,
+            &Ack::Remove {
+                key: pending.command,
                 command: None,
-                event: Box::new(event),
-            }
-        } else {
-            Ack::Remove { key, command: None }
-        };
-        self.state.notice = Some(self.notice(number, &ack, &format!("Landed in `{sha}`."))?);
+            },
+            &format!("Landed in `{}`.", pending.sha),
+        )?);
+        tracing::info!(repo = %self.name, pr = number, sha = pending.sha, "landed PR");
+        let reason = format!("Landed in {}", pending.sha);
+        self.state.base = Some((pending.branch.clone(), pending.sha.clone()));
+        if let Some(index) = self.state.entries.iter().position(|e| e.number == number) {
+            self.state.entries[index].pr = Some((&pr).into());
+            self.state.finish(index, Outcome::Landed, reason, None);
+        }
         self.state.pending = None;
         self.save()?;
         self.flush().await
@@ -884,18 +783,6 @@ struct Enqueue<'a> {
     user: &'a User,
     repo: Option<&'a Repo>,
     base: Option<&'a str>,
-}
-
-fn changed(entry: &Entry, pr: &PullRequest, repo: &Repo) -> Option<&'static str> {
-    if !pr.open() {
-        Some("PR was closed or merged")
-    } else if pr.head.sha != entry.head {
-        Some("PR head changed; enqueue again after review")
-    } else if pr.base.branch != entry.base || pr.base.branch != repo.default_branch {
-        Some("PR base changed")
-    } else {
-        None
-    }
 }
 
 fn validate_sha(sha: &str) -> Result<()> {
