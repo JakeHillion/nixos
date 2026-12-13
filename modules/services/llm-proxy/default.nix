@@ -140,9 +140,6 @@ in
         ];
         models = {
           "moonshotai/kimi-k3" = "accounts/fireworks/models/kimi-k3";
-          # Flex: half price, slower.
-          "z-ai/glm-5.3" = "accounts/fireworks/routers/glm-5p3-flex";
-          "z-ai/glm-5.3-flash" = "accounts/fireworks/routers/glm-5p3-flash-flex";
         };
       };
       openai = lib.mkDefault {
