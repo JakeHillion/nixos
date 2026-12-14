@@ -4,6 +4,7 @@ pub use view::RepoView;
 
 use crate::bot::{Jump, JumpResult};
 use crate::gitea::{Repo, RepoName, api_url, append, repo_url};
+use crate::webhook::Deliveries;
 use anyhow::Result;
 use axum::{
     Form, Router,
@@ -34,6 +35,7 @@ const ACCESS_TTL: Duration = Duration::from_secs(60);
 const MAX_LOGINS: usize = 4096;
 const MAX_SESSIONS: usize = 4096;
 const MAX_CACHED_REPOS: usize = 512;
+const MAX_WEBHOOK_BODY: usize = 10 << 20;
 
 // Public, immutable assets: the only responses exempt from `no-store`. They are
 // built from nixpkgs' Roboto packages, embedded in the binary and served from
@@ -73,6 +75,7 @@ struct Web {
     client: Client,
     snapshots: Snapshots,
     jumps: mpsc::Sender<Jump>,
+    deliveries: Deliveries,
     auth: Mutex<Auth>,
     cookies: Cookies,
 }
@@ -165,8 +168,9 @@ pub async fn serve(
     oauth: OAuth,
     snapshots: Snapshots,
     jumps: mpsc::Sender<Jump>,
+    deliveries: Deliveries,
 ) -> Result<()> {
-    let web = Web::new(gitea, oauth, snapshots, jumps)?;
+    let web = Web::new(gitea, oauth, snapshots, jumps, deliveries)?;
     axum::serve(
         listener,
         Router::new().fallback(handle).with_state(Arc::new(web)),
@@ -181,6 +185,7 @@ impl Web {
         oauth: OAuth,
         snapshots: Snapshots,
         jumps: mpsc::Sender<Jump>,
+        deliveries: Deliveries,
     ) -> Result<Self> {
         let gitea_origin = gitea.origin().ascii_serialization();
         Ok(Self {
@@ -197,6 +202,7 @@ impl Web {
                 .build()?,
             snapshots,
             jumps,
+            deliveries,
             auth: Mutex::default(),
         })
     }
@@ -231,6 +237,7 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
             web.callback(pending, callback.map(|q| q.0), id).await
         }
         _ if font.is_some() => font_response(font.unwrap()),
+        (&Method::POST, "/webhook", _, _) => web.webhook(request).await,
         (&Method::POST, _, Some(session), Some((name, RepoPage::Jump(number)))) => {
             web.jump(&session, name, number, request).await
         }
@@ -567,6 +574,21 @@ impl Web {
             "Could not move PR. Try again later.",
         )
     }
+
+    async fn webhook(&self, request: Request) -> Response {
+        let signature = request.headers().get("x-gitea-signature").cloned();
+        let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_WEBHOOK_BODY).await else {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large.");
+        };
+        if self
+            .deliveries
+            .receive(signature.as_ref().map(HeaderValue::as_bytes), &body)
+        {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            error(StatusCode::FORBIDDEN, "Invalid signature.")
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -642,6 +664,7 @@ fn not_found() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::webhook::Wakeups;
 
     fn session(csrf: String) -> Session {
         Session {
@@ -669,10 +692,8 @@ mod tests {
         assert!(!viewer.valid_csrf(Some(&other.csrf)));
     }
 
-    #[tokio::test]
-    async fn get_on_the_jump_route_is_rejected() {
-        let (jumps, mut requests) = mpsc::channel(1);
-        let web = Web::new(
+    fn web(jumps: mpsc::Sender<Jump>, wakeups: Arc<Wakeups>) -> Web {
+        Web::new(
             Url::parse("https://git.example.test").unwrap(),
             OAuth {
                 public_url: Url::parse("https://queue.example.test").unwrap(),
@@ -681,8 +702,18 @@ mod tests {
             },
             Snapshots::default(),
             jumps,
+            Deliveries {
+                secret: "secret".into(),
+                wakeups,
+            },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn get_on_the_jump_route_is_rejected() {
+        let (jumps, mut requests) = mpsc::channel(1);
+        let web = web(jumps, Arc::default());
         let id = random_id().unwrap();
         web.auth
             .lock()
@@ -704,6 +735,65 @@ mod tests {
             requests.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
+    }
+
+    #[tokio::test]
+    async fn signed_webhook_deliveries_wake_the_poll_loop_without_a_session() {
+        let wakeups = Arc::new(Wakeups::default());
+        let web = Arc::new(web(mpsc::channel(1).0, wakeups.clone()));
+        let body = r#"{"repository":{"full_name":"owner/repo"}}"#;
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"secret");
+        let signature: String = ring::hmac::sign(&key, body.as_bytes())
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let deliver = |method: Method, signature: Option<&str>, body: Body| {
+            let mut request = Request::builder().method(method).uri("/webhook");
+            if let Some(signature) = signature {
+                request = request.header("X-Gitea-Signature", signature);
+            }
+            handle(State(web.clone()), request.body(body).unwrap())
+        };
+        assert_eq!(
+            deliver(Method::POST, Some("0".repeat(64).as_str()), body.into())
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            deliver(Method::POST, None, body.into()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            deliver(
+                Method::POST,
+                Some(&signature),
+                vec![b' '; MAX_WEBHOOK_BODY + 1].into()
+            )
+            .await
+            .status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            deliver(Method::GET, Some(&signature), body.into())
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        let served = [RepoName::parse("owner/repo").unwrap()].into();
+        let woken = tokio::time::timeout(Duration::from_millis(10), wakeups.wait(&served));
+        assert!(woken.await.is_err());
+        assert_eq!(
+            deliver(Method::POST, Some(&signature), body.into())
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            wakeups.wait(&served).await,
+            [RepoName::parse("owner/repo").unwrap()]
+        );
     }
 
     #[test]

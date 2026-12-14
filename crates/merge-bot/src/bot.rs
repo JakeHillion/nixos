@@ -7,6 +7,7 @@ use crate::queue::{self, Action, Built, Check, CheckReport, CheckState, Entry, F
 use crate::remote::{Queue, Remote, email};
 use crate::state::{Ack, Active, Landing, Notice, Outcome, Pending, State};
 use crate::web::{RepoView, Snapshots};
+use crate::webhook::{self, Change, Hook, Wanted};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -33,6 +34,7 @@ pub struct Bot {
     pub cache: PathBuf,
     pub public_url: Option<reqwest::Url>,
     pub snapshots: Option<Snapshots>,
+    pub webhook_secret: Option<String>,
 }
 
 struct Poll<'a> {
@@ -67,6 +69,50 @@ impl Bot {
             }
         }
         Ok(names)
+    }
+
+    /// Creates or corrects the bot's webhook on a served repository.
+    pub async fn register_hook(&self, name: &RepoName) -> Result<()> {
+        let Some(secret) = &self.webhook_secret else {
+            return Ok(());
+        };
+        let repo: Repo = self.api.get(self.api.repo(name, &[])).await?;
+        self.reconcile_hook(name, Some(&Wanted::new(secret, repo.default_branch)))
+            .await
+    }
+
+    /// Deletes the bot's webhook from a repository it no longer serves.
+    pub async fn unregister_hook(&self, name: &RepoName) -> Result<()> {
+        self.reconcile_hook(name, None).await
+    }
+
+    async fn reconcile_hook(&self, name: &RepoName, wanted: Option<&Wanted>) -> Result<()> {
+        let Some(public_url) = &self.public_url else {
+            return Ok(());
+        };
+        let url = webhook::url(public_url);
+        let hooks_url = self.api.repo(name, &["hooks"]);
+        let hooks: Vec<Hook> = self.api.list(hooks_url.clone()).await?;
+        for change in webhook::plan(&hooks, url.as_str(), wanted) {
+            match change {
+                Change::Create(body) => {
+                    self.api.post(hooks_url.clone(), body).await?;
+                    tracing::info!(repo = %name, "created webhook");
+                }
+                Change::Edit(id, body) => {
+                    let hook = append(&hooks_url, &[&id.to_string()]);
+                    self.api.patch(hook, body).await?;
+                    tracing::info!(repo = %name, hook = id, "corrected webhook");
+                }
+                Change::Delete(id) => {
+                    self.api
+                        .delete(append(&hooks_url, &[&id.to_string()]))
+                        .await?;
+                    tracing::info!(repo = %name, hook = id, "deleted webhook");
+                }
+            }
+        }
+        Ok(())
     }
 
     pub async fn poll(&self, name: &RepoName) -> Result<()> {

@@ -30,13 +30,32 @@ that branch is built on, so `base..merge-queue/N` is exactly what PR N adds.
 
 Use a dedicated bot account with a token scoped to `write:repository`,
 `write:issue`, `read:user`, and `read:organization` (team lookups). Give it repo
-admin access for reading protections and collaborator permissions; it does not
-need to be an instance administrator. Enable manual merges; the bot needs no
+admin access for reading protections and collaborator permissions and for
+managing its webhooks; it does not need to be an instance administrator. Enable manual merges; the bot needs no
 other merge style, so disable them all to leave the queue as the only way to
 merge. Configure the protection of the default branch so only the bot can push
 to it. The bot also
 needs to be able to mark PRs merged. Reserve `merge-queue/*` and `refs/merge-queue/*` for the bot. Use
 HTTPS outside of local testing. Git receives credentials in `http.extraHeader`.
+
+### Webhooks
+
+With the web UI enabled, the bot reacts to Gitea webhooks instead of waiting
+for the next poll, and webhooks need no manual setup. At startup and in every
+discovery round it creates or corrects its own webhook on each served
+repository, delivering PR, PR comment, PR sync, status and default-branch push
+events to `PUBLIC_URL/webhook`, and it deletes the webhook from a repository it
+stops serving. It generates the webhook secret once and keeps it in
+`STATE_DIR/webhook-secret`. Gitea's API neither returns a webhook's secret nor
+changes it, so the webhook's name carries a fingerprint of the secret and a
+webhook with another fingerprint is replaced. A delivery with a valid
+`X-Gitea-Signature` only wakes the poll of its repository, which reads
+everything from the API as usual; polling continues to catch missed deliveries.
+
+Gitea delivers webhooks to public addresses only, unless its
+`[security] ALLOWED_HOST_LIST` allows the target. If the public URL resolves to
+a private address from the Gitea host, add that address, a CIDR range containing
+it, or a named range such as `private` to the list.
 
 Gitea's merge API cannot check whether an arbitrary commenter could merge a PR:
 `GET .../pulls/{n}/merge` only reports whether it merged, and the branch API's

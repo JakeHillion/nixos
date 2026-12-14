@@ -27,6 +27,8 @@ testers.runNixOSTest {
             DISABLE_SSH = true;
           };
           service.DISABLE_REGISTRATION = true;
+          # The bot listens on loopback, where Gitea delivers no webhooks by default.
+          security.ALLOWED_HOST_LIST = "loopback";
         };
       };
       custom.services.merge_bot = {
