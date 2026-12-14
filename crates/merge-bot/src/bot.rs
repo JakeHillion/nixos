@@ -3,9 +3,11 @@ use crate::gitea::{
     Api, Branch, CombinedStatus, Comment, PullRequest, Repo, RepoName, Status, User, append,
 };
 use crate::policy::{self, Config, Rules};
-use crate::queue::{self, Action, Built, Check, CheckReport, CheckState, Entry, Failure, Journey};
+use crate::queue::{
+    self, Action, Built, Check, CheckReport, CheckState, Entry, Failure, Journey, Parent,
+};
 use crate::remote::{Queue, Remote, email};
-use crate::state::{Ack, Active, Landing, Notice, Outcome, Pending, State};
+use crate::state::{Ack, Active, Landing, Notice, Outcome, Pending, Stack, State};
 use crate::web::{RepoView, Snapshots};
 use crate::webhook::{self, Change, Hook, Wanted};
 use anyhow::{Context, Result, bail, ensure};
@@ -125,9 +127,17 @@ impl Bot {
     pub async fn jump(&self, name: &RepoName, number: u64, user: String) -> Result<bool> {
         let mut poll = Poll::open(self, name)?;
         poll.flush().await?;
-        let text = format!("Moved to the front of the merge queue by {user}.");
-        let Some(ack) = poll.state.jump(number, user, queue::now()) else {
+        let Some((ack, ahead)) = poll.state.jump(number, user.clone(), queue::now()) else {
             return Ok(false);
+        };
+        let text = if ahead.is_empty() {
+            format!("Moved to the front of the merge queue by {user}.")
+        } else {
+            let ahead: Vec<_> = ahead.iter().map(|n| format!("#{n}")).collect();
+            format!(
+                "Moved to the front of the merge queue by {user}, along with {}, which it is stacked on.",
+                ahead.join(", ")
+            )
         };
         poll.state.notice = Some(Notice::new(number, &ack, &text)?);
         poll.save()?;
@@ -432,17 +442,27 @@ impl<'a> Poll<'a> {
         let base = base.context("could not fetch the default branch")?;
         let config = policy::config(self.api(), self.name, base).await?;
         policy::check_strategy(&config, repo, strategy)?;
-        policy::check_pull(pr, &repo.default_branch)?;
+        let parent = if pr.base.branch == repo.default_branch {
+            None
+        } else {
+            Some(self.parent(pr, repo, strategy).await?)
+        };
+        policy::check_pull(pr, &pr.base.branch, true)?;
         let rules = Rules::load(self.api(), self.name, &repo.default_branch).await?;
         rules
             .authorize(self.api(), self.name, number, pr, user)
             .await?;
-        rules.check_outdated(&self.remote.git, base, pr)?;
+        if parent.is_none() {
+            rules.check_outdated(&self.remote.git, base, pr)?;
+        }
         ensure!(
             self.state.find(number).is_none(),
             "PR is already queued; cancel before changing strategy"
         );
         validate_sha(&pr.head.sha)?;
+        let behind = parent.as_ref().map_or_else(String::new, |parent| {
+            format!(" behind #{}, which it is stacked on", parent.number)
+        });
         let entry = Entry {
             number,
             head: pr.head.sha.clone(),
@@ -457,6 +477,8 @@ impl<'a> Poll<'a> {
                 ..Journey::default()
             },
             pr: Some(pr.into()),
+            parent,
+            orphaned: None,
         };
         self.state.waiting.push(entry.clone());
         tracing::info!(repo = %self.name, pr = number, strategy = verb, "waiting for PR checks");
@@ -465,9 +487,47 @@ impl<'a> Poll<'a> {
                 entry: Box::new(entry),
             },
             format!(
-                "Queued with strategy `{verb}`. Waiting for PR checks before joining the merge queue."
+                "Queued with strategy `{verb}`. Waiting for PR checks before joining the merge queue{behind}."
             ),
         ))
+    }
+
+    /// The PR a stacked PR is stacked on, which it must be built on as it is now.
+    async fn parent(&self, pr: &PullRequest, repo: &Repo, strategy: Strategy) -> Result<Parent> {
+        ensure!(
+            repo.default_delete_branch_after_merge,
+            "stacked PRs need the repository to delete branches after merge, so Gitea retargets them once the PR they are stacked on lands"
+        );
+        let mut url = self.api().repo(self.name, &["pulls"]);
+        url.query_pairs_mut().append_pair("state", "open");
+        let open: Vec<PullRequest> = self.api().list(url).await?;
+        let parent = policy::parent(pr, &open, &repo.default_branch)?;
+        validate_sha(&parent.head.sha)?;
+        ensure!(
+            self.remote.git.ancestor(&parent.head.sha, &pr.head.sha)?,
+            "PR is not based on the head of #{}, which it is stacked on; rebase it onto `{}`",
+            parent.number,
+            parent.head.branch
+        );
+        if let Some(active) = self.state.find(parent.number) {
+            let theirs = match active {
+                Active::Waiting(i) => &self.state.waiting[i],
+                Active::Queued(i) => &self.state.entries[i],
+            };
+            policy::check_stacked_strategy(strategy, parent.number, theirs.strategy)?;
+        }
+        Ok(Parent {
+            number: parent.number,
+            head: parent.head.sha.clone(),
+        })
+    }
+
+    async fn stack(&self, parent: &Parent, default: &str) -> Result<Stack> {
+        let pr = match self.state.find(parent.number) {
+            Some(_) => None,
+            None => self.pull(parent.number).await?,
+        };
+        Ok(self.state.stack(parent, pr.as_ref(), default))
     }
 
     async fn admit(&mut self, repo: &Repo) -> Result<()> {
@@ -495,19 +555,39 @@ impl<'a> Poll<'a> {
                     continue;
                 }
             };
-            if let Some(reason) = changed(entry, &pr, repo) {
-                self.state.entry_mut(active).pr = Some((&pr).into());
+            self.state.entry_mut(active).pr = Some((&pr).into());
+            let entry = &self.state.waiting[i];
+            if let Some(reason) = entry.orphaned.clone() {
+                self.remove(active, &reason, None, pr.open()).await?;
+                continue;
+            }
+            let stack = match entry.parent.clone() {
+                None => None,
+                Some(parent) => match self.stack(&parent, &repo.default_branch).await {
+                    Ok(Stack::Reject(reason)) => {
+                        self.remove(active, &reason, None, pr.open()).await?;
+                        continue;
+                    }
+                    Ok(stack) => Some(stack),
+                    Err(error) => {
+                        tracing::warn!(repo = %self.name, pr = number, %error, "cannot refresh the PR it is stacked on");
+                        i += 1;
+                        continue;
+                    }
+                },
+            };
+            let landed = stack == Some(Stack::Landed);
+            if let Some(reason) = changed(&self.state.waiting[i], &pr, repo, landed) {
                 self.remove(active, reason, None, pr.open()).await?;
                 continue;
             }
-            let entry = self.state.entry_mut(active);
-            entry.pr = Some((&pr).into());
-            let sha = entry.head.clone();
+            let ready = stack != Some(Stack::Wait);
+            let sha = self.state.waiting[i].head.clone();
             if let Ok(rules) = &rules {
                 match self.checks(rules, &sha).await {
                     Ok((check, statuses)) => {
                         let report = CheckReport::new(&sha, &check, &statuses, queue::now());
-                        if let Some(ack) = self.state.join(i, report) {
+                        if let Some(ack) = self.state.join(i, report, ready) {
                             let position = self.state.entries.len();
                             tracing::info!(repo = %self.name, pr = number, position, "joined the merge queue");
                             self.state.notice = Some(self.notice(number, &ack, &format!(
@@ -600,7 +680,31 @@ impl<'a> Poll<'a> {
             };
             self.state.entries[i].pr = Some((&pr).into());
             let entry = &self.state.entries[i];
-            if let Some(reason) = changed(entry, &pr, repo) {
+            if let Some(reason) = entry.orphaned.clone() {
+                self.eject(i, &reason, pr.open()).await?;
+                continue;
+            }
+            let landed = match entry.parent.clone() {
+                None => false,
+                Some(parent) => match self.stack(&parent, &repo.default_branch).await? {
+                    Stack::Queued => false,
+                    Stack::Landed => true,
+                    Stack::Wait => {
+                        let reason = format!(
+                            "stacked on #{}, which left the merge queue without landing",
+                            parent.number
+                        );
+                        self.eject(i, &reason, pr.open()).await?;
+                        continue;
+                    }
+                    Stack::Reject(reason) => {
+                        self.eject(i, &reason, pr.open()).await?;
+                        continue;
+                    }
+                },
+            };
+            let entry = &self.state.entries[i];
+            if let Some(reason) = changed(entry, &pr, repo, landed) {
                 self.eject(i, reason, pr.open()).await?;
                 continue;
             }
@@ -661,8 +765,9 @@ impl<'a> Poll<'a> {
                     title: &pr.title,
                     body: &pr.body,
                     branch: &pr.head.branch,
-                    base: &entry.base,
+                    base: &repo.default_branch,
                     head: &entry.head,
+                    since: entry.parent.as_ref().map(|parent| parent.head.as_str()),
                     author_name: name,
                     author_email: &email,
                 };
@@ -826,12 +931,29 @@ impl<'a> Poll<'a> {
                     .await;
             }
         };
+        if let Some(parent) = &entry.parent
+            && pr.open()
+            && pr.base.branch == entry.base
+        {
+            // Gitea only marks a PR merged into its own base. It retargets this one to the
+            // default branch in the background once the landed parent's branch is deleted.
+            let url = self.api().repo(self.name, &["branches", &entry.base]);
+            if self.api().optional::<Branch>(url).await?.is_none() {
+                return Ok(());
+            }
+            let reason = format!(
+                "#{} landed but Gitea did not retarget the PR from `{}` to `{}`; retarget it and enqueue again",
+                parent.number, entry.base, latest.default_branch
+            );
+            return self.eject(0, &reason, true).await;
+        }
         let recheck = async {
             ensure!(
-                entry.head == pr.head.sha && entry.base == pr.base.branch,
+                entry.head == pr.head.sha
+                    && (entry.base == pr.base.branch || entry.parent.is_some()),
                 "PR head or base changed"
             );
-            policy::check_pull(&pr, &latest.default_branch)?;
+            policy::check_pull(&pr, &latest.default_branch, entry.parent.is_none())?;
             let config: Config = policy::config(self.api(), self.name, base).await?;
             policy::check_strategy(&config, &latest, entry.strategy)?;
             let rules = Rules::load(self.api(), self.name, &latest.default_branch).await?;
@@ -979,12 +1101,20 @@ struct Enqueue<'a> {
     base: Option<&'a str>,
 }
 
-fn changed(entry: &Entry, pr: &PullRequest, repo: &Repo) -> Option<&'static str> {
+/// Why the PR no longer matches its entry. A stacked PR's base may move from its
+/// parent's branch to the default branch once the parent has `landed`.
+fn changed(entry: &Entry, pr: &PullRequest, repo: &Repo, landed: bool) -> Option<&'static str> {
+    let base = &pr.base.branch;
+    let base_ok = if entry.parent.is_some() {
+        *base == entry.base || landed && *base == repo.default_branch
+    } else {
+        *base == entry.base && *base == repo.default_branch
+    };
     if !pr.open() {
         Some("PR was closed or merged")
     } else if pr.head.sha != entry.head {
         Some("PR head changed; enqueue again after review")
-    } else if pr.base.branch != entry.base || pr.base.branch != repo.default_branch {
+    } else if !base_ok {
         Some("PR base changed")
     } else {
         None
@@ -997,4 +1127,87 @@ fn validate_sha(sha: &str) -> Result<()> {
         "Gitea returned an invalid PR head SHA"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::from_value;
+
+    fn entry(base: &str, parent: Option<u64>) -> Entry {
+        from_value(json!({
+            "number": 2, "head": "abc", "base": base, "user_id": 1, "username": "alice",
+            "strategy": "rebase", "command": 1, "built": null,
+            "parent": parent.map(|number| json!({"number": number, "head": "def"})),
+        }))
+        .unwrap()
+    }
+
+    fn pr(state: &str, head: &str, base: &str) -> PullRequest {
+        from_value(json!({
+            "number": 2, "state": state, "merged": false, "draft": false, "mergeable": true,
+            "title": "Child", "body": "",
+            "base": {"ref": base, "sha": "base", "repo_id": 1},
+            "head": {"ref": "b", "sha": head, "repo_id": 1},
+            "user": {"id": 1, "login": "alice"},
+        }))
+        .unwrap()
+    }
+
+    fn repo() -> Repo {
+        from_value(json!({
+            "full_name": "admin/queue", "default_branch": "main", "archived": false,
+            "mirror": false, "allow_manual_merge": true,
+            "default_delete_branch_after_merge": true, "permissions": {"push": true},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_stacked_pr_may_be_retargeted_to_the_default_branch_once_its_parent_lands() {
+        let repo = repo();
+        let stacked = entry("a", Some(1));
+        for landed in [false, true] {
+            assert_eq!(
+                changed(&stacked, &pr("open", "abc", "a"), &repo, landed),
+                None
+            );
+            assert_eq!(
+                changed(&stacked, &pr("open", "abc", "other"), &repo, landed),
+                Some("PR base changed")
+            );
+        }
+        assert_eq!(
+            changed(&stacked, &pr("open", "abc", "main"), &repo, false),
+            Some("PR base changed")
+        );
+        assert_eq!(
+            changed(&stacked, &pr("open", "abc", "main"), &repo, true),
+            None
+        );
+        assert_eq!(
+            changed(&stacked, &pr("open", "new", "main"), &repo, true),
+            Some("PR head changed; enqueue again after review")
+        );
+        assert_eq!(
+            changed(&stacked, &pr("closed", "abc", "main"), &repo, true),
+            Some("PR was closed or merged")
+        );
+
+        let unstacked = entry("main", None);
+        assert_eq!(
+            changed(&unstacked, &pr("open", "abc", "main"), &repo, false),
+            None
+        );
+        assert_eq!(
+            changed(&unstacked, &pr("open", "abc", "a"), &repo, true),
+            Some("PR base changed")
+        );
+        let mut renamed = repo;
+        renamed.default_branch = "trunk".into();
+        assert_eq!(
+            changed(&unstacked, &pr("open", "abc", "main"), &renamed, false),
+            Some("PR base changed")
+        );
+    }
 }
