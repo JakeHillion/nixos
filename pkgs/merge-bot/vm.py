@@ -162,11 +162,13 @@ def change_ids(sha):
 sequence = 0
 
 
-def make_pr(changes, *, approve=True, user="alice", head_status="success"):
+def make_pr(
+    changes, *, approve=True, user="alice", head_status="success", base="main"
+):
     global sequence
     sequence += 1
     head = f"feature-{sequence}"
-    tip = branch("main")
+    tip = branch(base)
     git("fetch", "--quiet", GIT_URL, tip)
     ids = []
     for i, (file, content) in enumerate(changes, start=1):
@@ -181,7 +183,7 @@ def make_pr(changes, *, approve=True, user="alice", head_status="success"):
         user=user,
         method="POST",
         body={
-            "base": "main",
+            "base": base,
             "head": head,
             "title": head,
             "body": f"Body for {head}",
@@ -1439,10 +1441,208 @@ def webhook_scenarios(token):
     assert {h["id"] for h in api(f"{REPO}/hooks")} == {hook["id"], other["id"]}
 
 
+def head_branch(number):
+    return pull(number)["head"]["ref"]
+
+
+def own_commits(number, sha):
+    ref = f"refs/merge-queue/{number}/base"
+    base = refs(ref)[ref]
+    return base, observe(sha, "rev-list", f"{base}..{sha}").splitlines()
+
+
+def retargeted(number):
+    wait_for(
+        lambda: pull(number)["base"]["ref"] == "main",
+        f"Gitea retargeting {number} to main",
+    )
+
+
+def stack_scenarios(token):
+    viewer, _ = login("reader")
+    repo = "/admin/queue"
+    print(
+        "Stacks: A <- B <- C queued top first, built on each other, landed in order",
+        flush=True,
+    )
+    main = branch("main")
+    a, a_ids = make_pr([("stack-a", "a")])
+    b, b_ids = make_pr(
+        [("stack-b", "b1"), ("stack-b", "b2")], base=head_branch(a)
+    )
+    c, c_ids = make_pr([("stack-c", "c")], base=head_branch(b))
+    command(c, "rebase")
+    comment(c, f"behind #{b}, which it is stacked on")
+    command(b, "squash")
+    comment(b, f"behind #{a}, which it is stacked on")
+    wait_for(
+        lambda: f"Waiting for #{a}".encode()
+        in (page := get_web(viewer, repo)[1])
+        and f"Waiting for #{b}".encode() in page,
+        "stacked PRs waiting for their parents",
+    )
+    assert not refs("refs/heads/merge-queue/*")
+    command(a, "rebase")
+    sa, sb, sc = [queued(n) for n in (a, b, c)]
+    for number, sha, parent in ((a, sa, main), (b, sb, sa), (c, sc, sb)):
+        base, commits = own_commits(number, sha)
+        assert base == parent and commits == [sha], (number, base, commits)
+    assert content(sc, "stack-a") == "a"
+    assert content(sc, "stack-b") == "b2"
+    assert content(sc, "stack-c") == "c"
+    assert change_ids(sa) == a_ids
+    assert change_ids(sb) == b_ids[:1]
+    assert change_ids(sc) == c_ids
+    page = get_web(viewer, f"{repo}/pulls/{c}")[1]
+    assert (
+        f'stacked on <a class="pr" href="{repo}/pulls/{b}">'.encode() in page
+    )
+    for sha in (sc, sb, sa):
+        status(sha, "success")
+    landed(a, sa)
+    retargeted(b)
+    landed(b, sb)
+    retargeted(c)
+    landed(c, sc)
+    assert branch("main") == sc
+    assert observe(
+        sc, "rev-list", "--reverse", f"{main}..{sc}"
+    ).splitlines() == [
+        sa,
+        sb,
+        sc,
+    ]
+    drained()
+
+    print(
+        "Stacks: A's head changes, ejecting B and C stacked on it", flush=True
+    )
+    main = branch("main")
+    a, _ = make_pr([("eject-a", "a")])
+    b, _ = make_pr([("eject-b", "b")], base=head_branch(a))
+    c, _ = make_pr([("eject-c", "c")], base=head_branch(b))
+    for number in (a, b, c):
+        command(number, "rebase")
+    for number in (a, b, c):
+        queued(number)
+    head = pull(a)["head"]
+    pushed = raw_commit(
+        head["sha"], "eject-a", "changed", "push to A", "v" * 32
+    )
+    git("push", "--quiet", GIT_URL, f"{pushed}:refs/heads/{head['ref']}")
+    comment(a, "PR head changed")
+    comment(
+        b,
+        f"Removed from the merge queue: stacked on #{a}, which left the merge queue: PR head changed",
+    )
+    comment(
+        c,
+        f"Removed from the merge queue: stacked on #{b}, which is stacked on #{a}, which left the merge queue",
+    )
+    drained()
+    assert branch("main") == main
+    assert not any(pull(n)["merged"] for n in (a, b, c))
+    wait_for(
+        lambda: b"which is stacked on"
+        in get_web(viewer, f"{repo}/pulls/{c}")[1],
+        "cascaded removal in the PR journey",
+    )
+
+    print("Stacks: cancelling A turns away B waiting on it", flush=True)
+    a, _ = make_pr([("cancel-a", "a")], head_status="pending")
+    b, _ = make_pr([("cancel-b", "b")], base=head_branch(a))
+    command(a, "rebase")
+    comment(a, "Waiting for PR checks before joining")
+    command(b, "rebase")
+    comment(b, f"behind #{a}")
+    command(a, "cancel")
+    comment(a, "Cancelled: stopped waiting for PR checks")
+    comment(
+        b,
+        f"Turned away before entering the merge queue: stacked on #{a}, which left the merge queue: Cancelled by alice",
+    )
+    assert not refs("refs/heads/merge-queue/*")
+
+    print("Stacks: refused bases and stale children", flush=True)
+    a, _ = make_pr([("stale-a", "a")])
+    b, _ = make_pr([("stale-b", "b")], base=head_branch(a))
+    head = pull(a)["head"]
+    moved = raw_commit(head["sha"], "stale-a", "moved", "move A", "u" * 32)
+    git("push", "--quiet", GIT_URL, f"{moved}:refs/heads/{head['ref']}")
+    wait_for(
+        lambda: refs(f"refs/pull/{a}/head").get(f"refs/pull/{a}/head")
+        == moved,
+        "Gitea updating the head ref of A",
+    )
+    refused(b, f"PR is not based on the head of #{a}, which it is stacked on")
+
+    main = branch("main")
+    git("push", "--quiet", GIT_URL, f"{main}:refs/heads/lonely")
+    lonely, _ = make_pr([("lonely", "x")], base="lonely")
+    refused(
+        lonely,
+        "PR base `lonely` is neither the default branch nor the head branch of an open PR",
+    )
+
+    git("fetch", "--quiet", GIT_URL, main)
+    for name in ("cycle-x", "cycle-y"):
+        tip = raw_commit(main, name, name, name, "t" * 32)
+        git("push", "--quiet", GIT_URL, f"{tip}:refs/heads/{name}")
+    x, y = [
+        api(
+            f"{REPO}/pulls",
+            user="alice",
+            method="POST",
+            body={"base": base, "head": head, "title": head},
+        )["number"]
+        for head, base in (("cycle-x", "cycle-y"), ("cycle-y", "cycle-x"))
+    ]
+    wait_for(lambda: pull(x)["mergeable"], "Gitea checking the cycle")
+    refused(x, f"stacked PRs form a cycle through #{x}")
+
+    print("Stacks: merging onto a rewritten parent is refused", flush=True)
+    git("fetch", "--quiet", GIT_URL, main)
+    allowed = raw_commit(
+        main,
+        ".gitea/merge-bot.toml",
+        'strategies = ["rebase", "squash", "rebase-merge", "merge"]\n',
+        "Allow merges",
+        "s" * 32,
+    )
+    git(
+        "push",
+        "--quiet",
+        GIT_URL,
+        f"{allowed}:refs/heads/main",
+        user="merge-bot",
+        token=token,
+    )
+    a, _ = make_pr([("merge-a", "a")])
+    b, _ = make_pr([("merge-b", "b")], base=head_branch(a))
+    c, _ = make_pr([("merge-c", "c")], base=head_branch(a))
+    command(c, "merge")
+    comment(c, f"behind #{a}")
+    command(a, "squash")
+    sa = queued(a)
+    refused(
+        b,
+        f"cannot merge a PR stacked on #{a}, which is queued to squash",
+        strategy="merge",
+    )
+    comment(
+        c,
+        "Removed from the merge queue: merging would also bring in the original commits",
+    )
+    status(sa, "success")
+    landed(a, sa)
+    drained()
+
+
 token = setup()
 Path(GIT_DIR).mkdir()
 git("init", "--quiet")
 queue_scenarios()
 change_scenarios(token)
 refusal_cancel_scenarios()
+stack_scenarios(token)
 webhook_scenarios(token)

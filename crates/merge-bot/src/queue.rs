@@ -19,6 +19,35 @@ pub struct Entry {
     pub journey: Journey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<PrInfo>,
+    /// The PR whose head branch is this PR's base, for a stacked PR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Parent>,
+    /// Why the entry must leave: the PR it is stacked on left without landing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orphaned: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Parent {
+    pub number: u64,
+    /// The parent's head when this PR was queued: this PR adds what lies past it.
+    pub head: String,
+}
+
+/// Indices of the entries ahead of `index` that it is stacked on, front first.
+pub fn ancestors(entries: &[Entry], index: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut current = index;
+    while let Some(parent) = &entries[current].parent
+        && let Some(position) = entries[..current]
+            .iter()
+            .position(|e| e.number == parent.number)
+    {
+        found.push(position);
+        current = position;
+    }
+    found.reverse();
+    found
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

@@ -53,6 +53,7 @@ p{margin:.5rem 0}
 .title a{text-decoration:none}
 .title a:hover{text-decoration:underline}
 .pr{font-size:.75rem;border:1px solid var(--hairline);border-radius:1rem;background:var(--chip);padding:.1rem .5rem;color:var(--muted);text-decoration:none;white-space:nowrap}
+.stacked{white-space:nowrap}
 .pr:hover{color:var(--accent);border-color:var(--accent)}
 .dot{flex:none;width:.5rem;height:.5rem;border-radius:50%;background:var(--dot,currentColor)}
 .status{display:inline-flex;align-items:center;gap:.4rem;font-weight:500}
@@ -280,7 +281,7 @@ pub(super) fn pull(
         ));
         active = true;
     } else if let Some(entry) = repo.waiting.iter().find(|entry| entry.number == number) {
-        attempts.push(Attempt::active(entry, Stage::Waiting(&entry.head)));
+        attempts.push(Attempt::active(entry, Stage::Waiting(entry)));
         active = true;
     }
     attempts.extend(
@@ -376,7 +377,7 @@ fn repo_box(
             out.push_str(r#"<li class="divider"><strong>Waiting for PR checks</strong> <span class="meta">· joins the back of the queue once its checks pass</span></li>"#);
         }
         for entry in &repo.waiting {
-            waiting_row(out, name, entry, now);
+            waiting_row(out, name, repo, entry, now);
         }
         out.push_str("</ul>");
     }
@@ -436,7 +437,8 @@ fn queue_row(
     let built_at = entry.built.as_ref().and_then(|b| b.at);
     write!(out, r#"<li><span class="pos">{}</span>{}<div class="entry-side">{}<div class="meta">Est. lands in {}</div>"#,
         index + 1, active_title(name, entry, entry.journey.queued_at, now), status(class, &label), duration(estimate - now)).unwrap();
-    if index != 0
+    // Moving a PR whose stack already fills the front would change nothing.
+    if queue::ancestors(&repo.entries, index).len() != index
         && let Some(csrf) = csrf
     {
         write!(out, r#"<form action="/{name}/jump/{}" method="post"><input type="hidden" name="csrf" value="{}"><button type="submit" class="btn btn-outline">Move to front</button></form>"#,
@@ -460,19 +462,41 @@ fn queue_status(repo: &RepoView, index: usize) -> (&'static str, String) {
     }
 }
 
-fn waiting_row(out: &mut String, name: &RepoName, entry: &Entry, now: u64) {
+fn waiting_row(out: &mut String, name: &RepoName, repo: &RepoView, entry: &Entry, now: u64) {
     let report = entry
         .journey
         .head_checks
         .as_ref()
         .filter(|c| !c.statuses.is_empty());
-    let (class, label) = if report.is_some() {
-        ("running", "Checks running")
+    let (class, label) = if let Some(parent) = waiting_for(repo, entry) {
+        ("waiting", format!("Waiting for #{parent}"))
+    } else if report.is_some() {
+        ("running", "Checks running".into())
     } else {
-        ("waiting", "Checks not started")
+        ("waiting", "Checks not started".into())
     };
     write!(out, r#"<li><span class="pos unranked" title="Not in the queue yet">{CLOCK}</span>{}<div class="entry-side">{}</div>{}</li>"#,
-        active_title(name, entry, entry.journey.requested_at, now), status(class, label), chips(report, None, now)).unwrap();
+        active_title(name, entry, entry.journey.requested_at, now), status(class, &label), chips(report, None, now)).unwrap();
+}
+
+/// The PR a waiting entry is stacked on, while that PR has yet to join the queue.
+fn waiting_for(repo: &RepoView, entry: &Entry) -> Option<u64> {
+    let parent = entry.parent.as_ref()?.number;
+    let ready = repo.entries.iter().any(|e| e.number == parent)
+        || repo
+            .history
+            .iter()
+            .any(|e| e.number == parent && e.outcome == Outcome::Landed);
+    (!ready).then_some(parent)
+}
+
+fn stacked_on(name: &RepoName, entry: &Entry) -> String {
+    entry.parent.as_ref().map_or_else(String::new, |parent| {
+        format!(
+            r#" · <span class="stacked">stacked on {}</span>"#,
+            pr_number(name, parent.number)
+        )
+    })
 }
 
 fn active_title(name: &RepoName, entry: &Entry, at: Option<u64>, now: u64) -> String {
@@ -482,10 +506,11 @@ fn active_title(name: &RepoName, entry: &Entry, at: Option<u64>, now: u64) -> St
     );
     let pr = entry.pr.as_ref();
     format!(
-        r#"<div class="entry"><div class="title">{}</div><div class="meta">{} · {} · {queued}</div></div>"#,
+        r#"<div class="entry"><div class="title">{}</div><div class="meta">{} · {} · {queued}{}</div></div>"#,
         pr_title(entry.number, pr),
         pr_number(name, entry.number),
-        pr_author(pr)
+        pr_author(pr),
+        stacked_on(name, entry)
     )
 }
 
@@ -670,7 +695,7 @@ fn reason(text: &str) -> String {
 
 #[derive(Clone, Copy)]
 enum Stage<'a> {
-    Waiting(&'a str),
+    Waiting(&'a Entry),
     Queued { index: usize, estimate: u64 },
     Finished(&'a Event),
 }
@@ -709,10 +734,18 @@ impl<'a> Attempt<'a> {
         let since = requested
             .or(self.journey.queued_at)
             .map_or_else(String::new, |at| format!(" · queued {}", ago(at, now)));
+        let stacked = match self.stage {
+            Stage::Waiting(entry) => stacked_on(name, entry),
+            Stage::Queued { index, .. } => stacked_on(name, &repo.entries[index]),
+            Stage::Finished(_) => String::new(),
+        };
         let (class, label, meta) = match self.stage {
-            Stage::Waiting(_) => (
+            Stage::Waiting(entry) => (
                 "running",
-                "Waiting for PR checks".into(),
+                waiting_for(repo, entry).map_or_else(
+                    || "Waiting for PR checks".into(),
+                    |parent| format!("Waiting for #{parent}"),
+                ),
                 "Not in the queue yet".into(),
             ),
             Stage::Queued { index, estimate } => {
@@ -733,7 +766,7 @@ impl<'a> Attempt<'a> {
                 (class, label.into(), absolute_time(event.finished_at))
             }
         };
-        write!(out, r#"<div class="prhead"><div class="entry"><div class="title">{}</div><div class="meta">{}{since}</div></div><div class="entry-side">{}<div class="meta">{meta}</div></div></div><ol class="journey">"#,
+        write!(out, r#"<div class="prhead"><div class="entry"><div class="title">{}</div><div class="meta">{}{since}{stacked}</div></div><div class="entry-side">{}<div class="meta">{meta}</div></div></div><ol class="journey">"#,
             pr_title(number, self.pr), pr_author(self.pr), status(class, &label)).unwrap();
         if let Some(user) = self.user {
             step(
@@ -747,34 +780,58 @@ impl<'a> Attempt<'a> {
         } else if let Some(at) = self.journey.queued_at {
             step(out, "passed", Some(at), "Joined the queue", "", "");
         }
-        if let Stage::Waiting(head) = self.stage {
+        if let Stage::Waiting(entry) = self.stage {
             let report = self
                 .journey
                 .head_checks
                 .as_ref()
                 .filter(|c| !c.statuses.is_empty());
+            // Only a stacked PR waits on with passing checks, for its parent.
+            let (class, at, label) = match report {
+                Some(report) if report.state == CheckState::Passed => {
+                    ("passed", Some(report.at), "PR checks passed")
+                }
+                _ => ("running", requested, "Waiting for PR checks"),
+            };
             step(
                 out,
-                "running",
-                requested,
-                "Waiting for PR checks",
-                &format!("Checks on the PR head {}", sha_link(repo, name, head)),
+                class,
+                at,
+                label,
+                &format!(
+                    "Checks on the PR head {}",
+                    sha_link(repo, name, &entry.head)
+                ),
                 &chips(report, None, now),
             );
+            if let Some(parent) = waiting_for(repo, entry) {
+                step(
+                    out,
+                    "running",
+                    None,
+                    &format!("Waiting for {} to join the queue", pr_number(name, parent)),
+                    "A stacked PR joins the queue behind the PR it is stacked on",
+                    "",
+                );
+            }
             let queued = repo.entries.len();
             let count = if queued == 1 {
                 "1 PR is queued now".into()
             } else {
                 format!("{queued} PRs are queued now")
             };
-            step(
-                out,
-                "future",
-                None,
-                "Join the back of the queue",
-                &count,
-                "",
-            );
+            let behind = entry.parent.as_ref().map(|p| p.number).filter(|&parent| {
+                waiting_for(repo, entry).is_some()
+                    || repo.entries.iter().any(|e| e.number == parent)
+            });
+            let join = match behind {
+                Some(parent) => format!(
+                    "Join the back of the queue, behind {}",
+                    pr_number(name, parent)
+                ),
+                None => "Join the back of the queue".into(),
+            };
+            step(out, "future", None, &join, &count, "");
         } else if let Some(report) = &self.journey.head_checks {
             let mut meta = format!(
                 "Checks on the PR head {}",
@@ -1254,6 +1311,59 @@ mod tests {
         assert_eq!(active.matches(r#"class="future""#).count(), 3);
         assert!(finished.contains("merge conflict"));
         assert!(!finished.contains(r#"class="future""#));
+    }
+
+    fn stacked(number: u64, parent: u64) -> Entry {
+        Entry {
+            parent: Some(queue::Parent {
+                number: parent,
+                head: "def".into(),
+            }),
+            ..entry(number, 60)
+        }
+    }
+
+    async fn body(response: Response) -> String {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn stacked_prs_show_what_they_are_stacked_on_and_wait_for_it() {
+        let name = RepoName::parse("owner/repo").unwrap();
+        let link = |n: u64| format!(r#"<a class="pr" href="/owner/repo/pulls/{n}">#{n}</a>"#);
+        let mut repo = repo_view();
+        repo.entries = vec![entry(1, 60), stacked(2, 1), entry(5, 60), stacked(6, 1)];
+        repo.waiting = vec![stacked(3, 4), entry(4, 60), stacked(7, 2), stacked(8, 9)];
+        repo.history.push(event(9, "landed", 50, "Landed"));
+        let mut html = String::new();
+        repo_box(&mut html, &name, &repo, false, 120, Some("admin-token"));
+        assert_eq!(html.matches(&format!("stacked on {}", link(1))).count(), 2);
+        assert!(html.contains(&format!("stacked on {}", link(4))));
+        assert_eq!(html.matches("Waiting for #4").count(), 1);
+        assert!(!html.contains("Waiting for #2") && !html.contains("Waiting for #9"));
+        for (n, button) in [(2, false), (5, true), (6, true)] {
+            assert_eq!(
+                html.contains(&format!("/owner/repo/jump/{n}")),
+                button,
+                "{n}"
+            );
+        }
+
+        let page = body(pull("reader", &name, &repo, 3, 120)).await;
+        assert!(page.contains("Waiting for #4</span>"));
+        assert!(page.contains(&format!("Waiting for {} to join the queue", link(4))));
+        assert!(page.contains(&format!("Join the back of the queue, behind {}", link(4))));
+        let page = body(pull("reader", &name, &repo, 7, 120)).await;
+        assert!(!page.contains("to join the queue"));
+        assert!(page.contains(&format!("Join the back of the queue, behind {}", link(2))));
+        let page = body(pull("reader", &name, &repo, 8, 120)).await;
+        assert!(page.contains("Waiting for PR checks</span>"));
+        assert!(page.contains("Join the back of the queue<"));
+        let page = body(pull("reader", &name, &repo, 6, 120)).await;
+        assert!(page.contains(&format!("stacked on {}", link(1))));
     }
 
     #[test]

@@ -57,6 +57,7 @@ fn pull(head: &str) -> Pull<'_> {
         branch: "feature",
         base: "main",
         head,
+        since: None,
         author_name: "Poster",
         author_email: "poster@example.test",
     }
@@ -306,4 +307,155 @@ fn all_strategies_reject_conflicts() {
             matches!(git.apply(strategy, &tip, &pull(&head)).unwrap(), Applied::Rejected(reason) if reason.contains("conflict"))
         );
     }
+}
+
+const THIRD: &str = "kzyxwvutsrqponmlkjihgfedcbazyxwv";
+
+fn stacked<'a>(head: &'a str, since: &'a str) -> Pull<'a> {
+    Pull {
+        since: Some(since),
+        ..pull(head)
+    }
+}
+
+fn stacked_applied(git: &Git, strategy: Strategy, tip: &str, head: &str, since: &str) -> String {
+    match git.apply(strategy, tip, &stacked(head, since)).unwrap() {
+        Applied::Commit(sha) => sha,
+        rejected => panic!("{rejected:?}"),
+    }
+}
+
+fn change_ids(git: &Git, sha: &str) -> Vec<String> {
+    let raw = git.raw(sha).unwrap();
+    parse_commit(&raw)
+        .unwrap()
+        .0
+        .iter()
+        .filter_map(|h| h.strip_prefix(b"change-id "))
+        .map(|id| String::from_utf8(id.to_vec()).unwrap())
+        .collect()
+}
+
+fn first_parents(git: &Git, from: &str, to: &str) -> Vec<String> {
+    git.text(&[
+        "rev-list",
+        "--first-parent",
+        "--reverse",
+        &format!("{from}..{to}"),
+    ])
+    .unwrap()
+    .lines()
+    .map(Into::into)
+    .collect()
+}
+
+/// main <- A (one commit) <- B (two commits), with main moved on since A forked.
+struct Stack {
+    main: String,
+    a: String,
+    b1: String,
+    b2: String,
+}
+
+fn stack(git: &Git) -> Stack {
+    let base = commit_file(git, None, "root", "base", None);
+    let main = commit_file(git, Some(&base), "main", "new main", None);
+    let a = commit_file(git, Some(&base), "a", "A", Some(FIRST));
+    let b1 = commit_file(git, Some(&a), "b", "B1", Some(SECOND));
+    let b2 = commit_file(git, Some(&b1), "b", "B2", Some(THIRD));
+    Stack { main, a, b1, b2 }
+}
+
+#[test]
+fn stacked_pr_adds_only_its_own_commits_onto_a_rewritten_parent() {
+    let (_tmp, git) = fixture();
+    let Stack { main, a, b1, b2 } = stack(&git);
+    for parent in [Strategy::Rebase, Strategy::RebaseMerge, Strategy::Squash] {
+        let tip = applied(&git, parent, &main, &a);
+        for strategy in [Strategy::Rebase, Strategy::RebaseMerge, Strategy::Squash] {
+            let sha = stacked_applied(&git, strategy, &tip, &b2, &a);
+            let own = if strategy == Strategy::Rebase { 2 } else { 1 };
+            assert_eq!(
+                first_parents(&git, &tip, &sha).len(),
+                own,
+                "{parent:?} {strategy:?}"
+            );
+            for (file, text) in [("main", "new main"), ("a", "A"), ("b", "B2")] {
+                assert_eq!(git.text(&["show", &format!("{sha}:{file}")]).unwrap(), text);
+            }
+            let ids = match strategy {
+                Strategy::Squash => change_ids(&git, &sha),
+                _ => {
+                    let replayed = if strategy == Strategy::RebaseMerge {
+                        git.text(&["rev-parse", &format!("{sha}^2")]).unwrap()
+                    } else {
+                        sha.clone()
+                    };
+                    let commits = git
+                        .text(&["rev-list", "--reverse", &format!("{tip}..{replayed}")])
+                        .unwrap();
+                    assert_eq!(commits.lines().count(), 2, "{parent:?} {strategy:?}");
+                    commits.lines().flat_map(|c| change_ids(&git, c)).collect()
+                }
+            };
+            let expected: &[&str] = match strategy {
+                Strategy::Squash => &[SECOND],
+                _ => &[SECOND, THIRD],
+            };
+            assert_eq!(ids, expected, "{parent:?} {strategy:?}");
+        }
+    }
+    // The same range applies once the parent has landed and more has landed since.
+    let landed = applied(&git, Strategy::Rebase, &main, &a);
+    let later = commit_file(&git, Some(&landed), "later", "later", None);
+    let sha = stacked_applied(&git, Strategy::Rebase, &later, &b2, &a);
+    assert_eq!(
+        git.text(&["rev-parse", &format!("{sha}^^")]).unwrap(),
+        later
+    );
+    assert_eq!(change_ids(&git, &sha), [THIRD]);
+    // Without the parent's head the rewritten parent commit would be replayed again.
+    let unstacked = applied(&git, Strategy::Rebase, &later, &b1);
+    assert_eq!(first_parents(&git, &later, &unstacked).len(), 2);
+}
+
+#[test]
+fn stacked_merge_needs_the_parents_original_commits_in_the_queue_base() {
+    let (_tmp, git) = fixture();
+    let Stack { main, a, b2, .. } = stack(&git);
+    for parent in [Strategy::Rebase, Strategy::RebaseMerge, Strategy::Squash] {
+        let tip = applied(&git, parent, &main, &a);
+        let result = git.apply(Strategy::Merge, &tip, &stacked(&b2, &a)).unwrap();
+        assert!(
+            matches!(&result, Applied::Rejected(reason) if reason.contains("original commits")),
+            "{parent:?}: {result:?}"
+        );
+    }
+    let tip = applied(&git, Strategy::Merge, &main, &a);
+    let sha = stacked_applied(&git, Strategy::Merge, &tip, &b2, &a);
+    assert_eq!(
+        git.text(&["rev-list", "--parents", "-1", &sha]).unwrap(),
+        format!("{sha} {tip} {b2}")
+    );
+    assert_eq!(git.text(&["show", &format!("{sha}:b")]).unwrap(), "B2");
+}
+
+#[test]
+fn stacked_rebase_skips_main_merged_into_the_pr() {
+    let (_tmp, git) = fixture();
+    let Stack { main, a, b1, .. } = stack(&git);
+    let updated = commit_file(&git, Some(&b1), "main", "new main", None);
+    let merge = git
+        .commit(
+            &tree_oid(&git, &updated),
+            &[&b1, &main],
+            "Merge branch 'main' into b\n",
+            None,
+        )
+        .unwrap();
+    let tip = applied(&git, Strategy::Squash, &main, &a);
+    let sha = stacked_applied(&git, Strategy::Rebase, &tip, &merge, &a);
+    assert_eq!(git.text(&["rev-parse", &format!("{sha}^")]).unwrap(), tip);
+    assert_eq!(change_ids(&git, &sha), [SECOND]);
+    assert_eq!(git.text(&["show", &format!("{sha}:b")]).unwrap(), "B1");
 }
