@@ -135,7 +135,11 @@ let
         "autodiscover": true,
         "optimizeForDisabled": true,
         "allowedCommands": ["^renovate-update-vendor-hash( |$)"],
-        "customEnvVariables": { "GOTOOLCHAIN": "local" },
+        "customEnvVariables": {
+          "GOTOOLCHAIN": "local",
+          "UV_PYTHON_DOWNLOADS": "never",
+          "UV_PYTHON_PREFERENCE": "only-system"
+        },
         "extends": [
           "config:recommended",
           "helpers:pinGitHubActionDigests"
@@ -163,6 +167,7 @@ in
         cargo
         go
         nodejs
+        python3
         uv
 
         updateVendorHash
