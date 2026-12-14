@@ -247,7 +247,7 @@ def render(body):
 
 
 def landed(number, sha):
-    comment(number, f"Landed in `{sha}`")
+    comment(number, f"Landed in {sha}.")
     pr = pull(number)
     assert (
         pr["state"] == "closed"
