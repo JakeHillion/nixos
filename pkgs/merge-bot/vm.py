@@ -1356,6 +1356,9 @@ def webhook_scenarios(token):
     for headers in ({"X-Gitea-Signature": "0" * 64}, {}):
         code, _, _ = open_page(anon, HOOK, headers=headers, data=body)
         assert code == 403, (code, headers)
+    assert "rejected webhook delivery with an invalid signature" in run(
+        "journalctl", "-u", "merge-bot", "--no-pager"
+    )
 
     print("Webhooks: a drifted hook is corrected in place", flush=True)
     api(
@@ -1437,6 +1440,18 @@ def webhook_scenarios(token):
     )
     landed(number, sha)
     drained()
+    received = [
+        line
+        for line in run(
+            "journalctl", f"_SYSTEMD_INVOCATION_ID={invocation}", "--no-pager"
+        ).splitlines()
+        if "received webhook" in line and "admin/queue" in line
+    ]
+    for event in ("issue_comment", "status"):
+        assert any(f'"{event}"' in line for line in received), (
+            event,
+            received,
+        )
     assert bot_hook()["id"] == hook["id"], "secret lost across the restart"
     assert {h["id"] for h in api(f"{REPO}/hooks")} == {hook["id"], other["id"]}
 

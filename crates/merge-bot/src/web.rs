@@ -577,12 +577,18 @@ impl Web {
 
     async fn webhook(&self, request: Request) -> Response {
         let signature = request.headers().get("x-gitea-signature").cloned();
+        let event = request
+            .headers()
+            .get("x-gitea-event")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
         let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_WEBHOOK_BODY).await else {
             return error(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large.");
         };
         if self
             .deliveries
-            .receive(signature.as_ref().map(HeaderValue::as_bytes), &body)
+            .receive(signature.as_ref().map(HeaderValue::as_bytes), &event, &body)
         {
             StatusCode::NO_CONTENT.into_response()
         } else {

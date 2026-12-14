@@ -119,12 +119,17 @@ pub struct Deliveries {
 impl Deliveries {
     /// Wakes the poll loop for a delivery's repository; false if the
     /// signature is invalid. Only the repository is read from the payload.
-    pub fn receive(&self, signature: Option<&[u8]>, body: &[u8]) -> bool {
+    pub fn receive(&self, signature: Option<&[u8]>, event: &str, body: &[u8]) -> bool {
         if !verify(&self.secret, body, signature) {
+            tracing::warn!(event, "rejected webhook delivery with an invalid signature");
             return false;
         }
-        if let Some(repo) = repository(body) {
-            self.wakeups.wake(repo);
+        match repository(body) {
+            Some(repo) => {
+                tracing::info!(%repo, event, "received webhook");
+                self.wakeups.wake(repo);
+            }
+            None => tracing::warn!(event, "received webhook without a repository"),
         }
         true
     }
@@ -318,10 +323,10 @@ mod tests {
     fn only_signed_deliveries_wake_their_repository() {
         let deliveries = deliveries();
         let body = br#"{"action":"created","repository":{"full_name":"Owner/Repo","id":1}}"#;
-        assert!(!deliveries.receive(Some(sign("other", body).as_bytes()), body));
-        assert!(!deliveries.receive(None, body));
+        assert!(!deliveries.receive(Some(sign("other", body).as_bytes()), "push", body));
+        assert!(!deliveries.receive(None, "push", body));
         assert!(pending(&deliveries.wakeups).is_empty());
-        assert!(deliveries.receive(Some(sign("secret", body).as_bytes()), body));
+        assert!(deliveries.receive(Some(sign("secret", body).as_bytes()), "push", body));
         assert_eq!(pending(&deliveries.wakeups), ["owner/repo"]);
     }
 
@@ -333,7 +338,7 @@ mod tests {
             b"not json",
             br#"{"repository":{"full_name":"../x"}}"#,
         ] {
-            assert!(deliveries.receive(Some(sign("secret", body).as_bytes()), body));
+            assert!(deliveries.receive(Some(sign("secret", body).as_bytes()), "push", body));
         }
         assert!(pending(&deliveries.wakeups).is_empty());
     }
