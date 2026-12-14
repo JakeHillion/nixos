@@ -899,7 +899,7 @@ impl<'a> Poll<'a> {
         } else {
             Ack::Remove { key, command: None }
         };
-        self.state.notice = Some(self.notice(number, &ack, &format!("Landed in `{sha}`."))?);
+        self.state.notice = Some(self.notice(number, &ack, &format!("Landed in {sha}."))?);
         self.state.pending = None;
         self.save()?;
         self.flush().await
