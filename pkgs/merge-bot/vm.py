@@ -1303,9 +1303,146 @@ def change_scenarios(token):
     )
 
 
+HOOK = WEB + "/webhook"
+CONFIG = f"{REPO}/contents/.gitea/merge-bot.toml"
+
+
+def bot_hooks():
+    return [
+        hook for hook in api(f"{REPO}/hooks") if hook["config"]["url"] == HOOK
+    ]
+
+
+def bot_hook():
+    hooks = bot_hooks()
+    assert len(hooks) == 1, hooks
+    hook = hooks[0]
+    assert hook["type"] == "gitea" and hook["active"], hook
+    assert hook["config"] == {"url": HOOK, "content_type": "json"}, hook
+    assert hook["branch_filter"] == "main", hook
+    assert sorted(hook["events"]) == [
+        "pull_request",
+        "pull_request_comment",
+        "pull_request_sync",
+        "push",
+        "status",
+    ], hook
+    return hook
+
+
+def webhook_scenarios(token):
+    print(
+        "Webhooks: the bot registers its hook on served repos only", flush=True
+    )
+    hook = bot_hook()
+    assert api("/repos/outsider/untracked/hooks", user="outsider") == []
+    other = api(
+        f"{REPO}/hooks",
+        method="POST",
+        body={
+            "type": "gitea",
+            "active": False,
+            "config": {
+                "url": "http://127.0.0.1:9/other",
+                "content_type": "json",
+            },
+            "events": ["push"],
+        },
+    )
+    body = json.dumps({"repository": {"full_name": "admin/queue"}}).encode()
+    anon = build_opener(NoRedirect())
+    for headers in ({"X-Gitea-Signature": "0" * 64}, {}):
+        code, _, _ = open_page(anon, HOOK, headers=headers, data=body)
+        assert code == 403, (code, headers)
+
+    print("Webhooks: a drifted hook is corrected in place", flush=True)
+    api(
+        f"{REPO}/hooks/{hook['id']}",
+        method="PATCH",
+        body={"active": False, "events": ["push"]},
+    )
+    wait_for(
+        lambda: (hooks := bot_hooks())
+        and hooks[0]["active"]
+        and len(hooks[0]["events"]) == 5,
+        "hook correction",
+        seconds=60,
+    )
+    assert bot_hook()["id"] == hook["id"]
+
+    print(
+        "Webhooks: opting out deletes the hook, opting in restores it",
+        flush=True,
+    )
+    config = api(f"{CONFIG}?ref=main", token=token)
+    api(
+        CONFIG,
+        token=token,
+        method="DELETE",
+        body={"branch": "main", "message": "Opt out", "sha": config["sha"]},
+    )
+    wait_for(lambda: not bot_hooks(), "hook deletion", seconds=60)
+    api(
+        CONFIG,
+        token=token,
+        method="POST",
+        body={
+            "branch": "main",
+            "message": "Opt in",
+            "content": config["content"],
+        },
+    )
+    wait_for(bot_hooks, "hook registration", seconds=60)
+    hook = bot_hook()
+    assert {h["id"] for h in api(f"{REPO}/hooks")} == {hook["id"], other["id"]}
+
+    print(
+        "Webhooks: with a 600 s poll interval, deliveries drive the queue",
+        flush=True,
+    )
+    dropin = Path("/run/systemd/system/merge-bot.service.d/oauth.conf")
+    unit = dropin.read_text()
+    assert unit.count('"--poll-interval" "1"') == 1
+    dropin.write_text(
+        unit.replace('"--poll-interval" "1"', '"--poll-interval" "600"')
+    )
+    run("systemctl", "daemon-reload")
+    run("systemctl", "restart", "merge-bot.service")
+    invocation = run(
+        "systemctl", "show", "-P", "InvocationID", "merge-bot.service"
+    )
+    wait_for(
+        lambda: "tracking repositories"
+        in run(
+            "journalctl", f"_SYSTEMD_INVOCATION_ID={invocation}", "--no-pager"
+        ),
+        "bot restart",
+    )
+    # Let the startup poll finish so only a delivery can act on what follows.
+    time.sleep(3)
+    number, _ = make_pr([("webhook", "fast")])
+    command(number, "rebase")
+    sha = wait_for(
+        lambda: branch(f"merge-queue/{number}"),
+        "queue branch after a comment delivery",
+        seconds=10,
+    )
+    status(sha, "success")
+    wait_for(
+        lambda: pull(number)["merged"],
+        "landing after a status delivery",
+        seconds=10,
+    )
+    landed(number, sha)
+    drained()
+    assert bot_hook()["id"] == hook["id"], "secret lost across the restart"
+    assert {h["id"] for h in api(f"{REPO}/hooks")} == {hook["id"], other["id"]}
+
+
 token = setup()
 Path(GIT_DIR).mkdir()
 git("init", "--quiet")
 queue_scenarios()
 change_scenarios(token)
 refusal_cancel_scenarios()
+webhook_scenarios(token)
