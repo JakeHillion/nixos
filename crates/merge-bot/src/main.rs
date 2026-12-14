@@ -3,9 +3,13 @@ use merge_bot::{
     bot::{Bot, Jump, JumpResult},
     gitea::{Api, RepoName, User},
     web::{self, OAuth, Snapshots},
+    webhook::{self, Deliveries, Wakeups},
 };
 use reqwest::Url;
-use std::{collections::BTreeSet, fs::OpenOptions, net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeSet, fs::OpenOptions, net::SocketAddr, path::PathBuf, sync::Arc,
+    time::Duration,
+};
 use tokio::{net::TcpListener, sync::mpsc};
 
 struct WebArgs {
@@ -139,7 +143,9 @@ async fn main() -> Result<()> {
         cache: args.cache_dir,
         public_url: None,
         snapshots: None,
+        webhook_secret: None,
     };
+    let wakeups = Arc::new(Wakeups::default());
     let (jumps, requests) = mpsc::channel(16);
     if let Some(web) = args.web {
         let client_secret = std::fs::read_to_string(web.client_secret_file)
@@ -155,6 +161,8 @@ async fn main() -> Result<()> {
         let snapshots = Snapshots::default();
         bot.snapshots = Some(snapshots.clone());
         bot.public_url = Some(web.public_url.clone());
+        let secret = webhook::load_secret(&bot.root).context("load webhook secret")?;
+        bot.webhook_secret = Some(secret.clone());
         tracing::info!(address = %web.listen, "serving merge queue web UI");
         let oauth = OAuth {
             public_url: web.public_url,
@@ -167,14 +175,18 @@ async fn main() -> Result<()> {
             oauth,
             snapshots,
             jumps,
+            Deliveries {
+                secret,
+                wakeups: wakeups.clone(),
+            },
         ));
         tokio::select! {
             result = server => result.context("web UI server task")?,
-            result = poll(&bot, args.repos, args.interval, requests) => result,
+            result = poll(&bot, args.repos, args.interval, requests, &wakeups) => result,
         }
     } else {
         drop(jumps);
-        poll(&bot, args.repos, args.interval, requests).await
+        poll(&bot, args.repos, args.interval, requests, &wakeups).await
     }
 }
 
@@ -183,6 +195,7 @@ async fn poll(
     mut repos: BTreeSet<RepoName>,
     interval: Duration,
     mut requests: mpsc::Receiver<Jump>,
+    wakeups: &Wakeups,
 ) -> Result<()> {
     let discover = repos.is_empty();
     if !discover {
@@ -195,6 +208,11 @@ async fn poll(
                 Ok(found) => {
                     let found: BTreeSet<_> = found.into_iter().collect();
                     if found != repos || found.is_empty() {
+                        for repo in repos.difference(&found) {
+                            if let Err(error) = bot.unregister_hook(repo).await {
+                                tracing::warn!(%repo, error = %format!("{error:#}"), "could not delete webhook");
+                            }
+                        }
                         repos = found;
                         if let Some(snapshots) = &bot.snapshots {
                             snapshots
@@ -210,10 +228,18 @@ async fn poll(
                 }
             }
         }
+        if n == 0 {
+            for repo in &repos {
+                if let Err(error) = bot.register_hook(repo).await {
+                    tracing::warn!(%repo, error = %format!("{error:#}"), "could not register webhook");
+                }
+            }
+        }
         for repo in &repos {
             if let Ok(jump) = requests.try_recv() {
                 apply_jump(bot, &repos, jump).await;
             }
+            wakeups.take(repo);
             poll_repo(bot, repo).await;
         }
         n = (n + 1) % 10;
@@ -223,6 +249,11 @@ async fn poll(
             tokio::select! {
                 _ = &mut delay => break,
                 Some(jump) = requests.recv() => apply_jump(bot, &repos, jump).await,
+                woken = wakeups.wait(&repos) => {
+                    for repo in woken {
+                        poll_repo(bot, &repo).await;
+                    }
+                }
             }
         }
     }

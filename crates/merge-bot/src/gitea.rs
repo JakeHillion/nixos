@@ -161,8 +161,16 @@ impl Api {
     }
 
     pub async fn post(&self, url: Url, body: Value) -> Result<()> {
-        let label = format!("POST {}", url.path());
-        self.request(Method::POST, url, Some(body))
+        self.send(Method::POST, url, body).await
+    }
+
+    pub async fn patch(&self, url: Url, body: Value) -> Result<()> {
+        self.send(Method::PATCH, url, body).await
+    }
+
+    async fn send(&self, method: Method, url: Url, body: Value) -> Result<()> {
+        let label = format!("{method} {}", url.path());
+        self.request(method, url, Some(body))
             .await?
             .with_context(|| format!("{label}: HTTP 404"))?;
         Ok(())
