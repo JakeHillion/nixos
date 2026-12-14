@@ -1,5 +1,7 @@
-use crate::gitea::Comment;
-use crate::queue::{self, Built, CheckReport, CheckState, Entry, Journey, PrInfo, QueueMove};
+use crate::gitea::{Comment, PullRequest};
+use crate::queue::{
+    self, Built, CheckReport, CheckState, Entry, Journey, Parent, PrInfo, QueueMove,
+};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
@@ -141,6 +143,18 @@ pub enum Active {
     Queued(usize),
 }
 
+/// Where the PR a stacked PR is stacked on stands.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stack {
+    /// In the queue, so anything joining now joins behind it.
+    Queued,
+    /// Landed on the default branch.
+    Landed,
+    /// Yet to join the queue.
+    Wait,
+    Reject(String),
+}
+
 #[derive(Default, Deserialize, Serialize)]
 pub struct State {
     pub cursor: u64,
@@ -177,7 +191,10 @@ impl State {
         }
     }
 
-    pub fn jump(&mut self, number: u64, user: String, at: u64) -> Option<Ack> {
+    /// Moves a queued PR to the front, behind any landing in progress, with the PRs
+    /// it is stacked on still ahead of it. Returns the acknowledgement and the PRs
+    /// it is stacked on that moved with it.
+    pub fn jump(&mut self, number: u64, user: String, at: u64) -> Option<(Ack, Vec<u64>)> {
         let Active::Queued(index) = self.find(number)? else {
             return None;
         };
@@ -185,31 +202,98 @@ impl State {
         if index <= front {
             return None;
         }
+        let mut moving = queue::ancestors(&self.entries, index);
+        moving.retain(|&i| i >= front);
+        moving.push(index);
+        // Ancestors already at the front stay where they are.
+        let settled = moving
+            .iter()
+            .zip(front..)
+            .take_while(|&(&i, at)| i == at)
+            .count();
+        if settled == moving.len() {
+            return None;
+        }
+        moving.drain(..settled);
+        let front = front + settled;
         if let Some(pending) = &mut self.pending
             && let Some(built) = self.entries[0].built.take()
         {
             // Keep the tested build for the landing timeline, not for speculation.
             pending.built = Some(built);
         }
-        let mut entry = self.entries.remove(index);
-        entry.journey.moves.push(QueueMove { at, user });
+        let mut moved: Vec<Entry> = moving
+            .iter()
+            .rev()
+            .map(|&i| self.entries.remove(i))
+            .collect();
+        moved.reverse();
+        for entry in &mut moved {
+            entry.journey.moves.push(QueueMove {
+                at,
+                user: user.clone(),
+            });
+        }
+        let target = moved.last()?;
         let ack = Ack::Jump {
-            key: entry.command,
-            sequence: entry.journey.moves.len(),
+            key: target.command,
+            sequence: target.journey.moves.len(),
         };
-        self.entries.insert(front, entry);
+        let ahead = moved[..moved.len() - 1].iter().map(|e| e.number).collect();
+        self.entries.splice(front..front, moved);
         for entry in &mut self.entries {
             entry.built = None;
         }
-        Some(ack)
+        Some((ack, ahead))
     }
 
-    pub fn join(&mut self, index: usize, checks: CheckReport) -> Option<Ack> {
+    /// Where `parent` stands. `pr` is its PR, which is only consulted when the
+    /// parent is in neither stage.
+    pub fn stack(&self, parent: &Parent, pr: Option<&PullRequest>, default: &str) -> Stack {
+        let number = parent.number;
+        let changed = || {
+            Stack::Reject(format!(
+                "#{number}'s head changed since this PR was queued; rebase onto it and enqueue again"
+            ))
+        };
+        if let Some(active) = self.find(number) {
+            let (entry, stack) = match active {
+                Active::Queued(i) => (&self.entries[i], Stack::Queued),
+                Active::Waiting(i) => (&self.waiting[i], Stack::Wait),
+            };
+            return if entry.head == parent.head {
+                stack
+            } else {
+                changed()
+            };
+        }
+        let Some(pr) = pr else {
+            return Stack::Reject(format!("#{number} no longer exists"));
+        };
+        if pr.head.sha != parent.head {
+            changed()
+        } else if pr.merged && pr.base.branch == default {
+            Stack::Landed
+        } else if pr.merged {
+            Stack::Reject(format!(
+                "#{number} was merged into `{}`, not `{default}`",
+                pr.base.branch
+            ))
+        } else if pr.open() {
+            Stack::Wait
+        } else {
+            Stack::Reject(format!("#{number} was closed without merging"))
+        }
+    }
+
+    /// Joins the waiting entry to the back of the queue if its checks passed and
+    /// it is `ready`: not waiting for the PR it is stacked on.
+    pub fn join(&mut self, index: usize, checks: CheckReport, ready: bool) -> Option<Ack> {
         let entry = &mut self.waiting[index];
         if checks.sha != entry.head {
             return None;
         }
-        if checks.state != CheckState::Passed {
+        if checks.state != CheckState::Passed || !ready {
             entry.journey.head_checks = Some(checks);
             return None;
         }
@@ -243,6 +327,19 @@ impl State {
             Active::Waiting(i) => self.waiting.remove(i),
             Active::Queued(i) => self.entries.remove(i),
         };
+        if outcome != Outcome::Landed {
+            let number = entry.number;
+            let orphaned = if reason.starts_with("stacked on #") {
+                format!("stacked on #{number}, which is {reason}")
+            } else {
+                format!("stacked on #{number}, which left the merge queue: {reason}")
+            };
+            for child in self.entries.iter_mut().chain(&mut self.waiting) {
+                if child.parent.as_ref().is_some_and(|p| p.number == number) {
+                    child.orphaned.get_or_insert_with(|| orphaned.clone());
+                }
+            }
+        }
         let event = Event {
             outcome,
             reason,
@@ -480,10 +577,13 @@ mod tests {
         let mut state = jump_state();
         assert!(matches!(
             state.jump(3, "alice".into(), 42),
-            Some(Ack::Jump {
-                key: 3,
-                sequence: 1
-            })
+            Some((
+                Ack::Jump {
+                    key: 3,
+                    sequence: 1
+                },
+                _
+            ))
         ));
         let saved = serde_json::to_vec(&state).unwrap();
         assert_jump(&serde_json::from_slice(&saved).unwrap(), [3, 1, 2], 0);
@@ -536,7 +636,7 @@ mod tests {
                 comment
             })
             .collect();
-        let ack = state.jump(3, "alice".into(), 42).unwrap();
+        let (ack, _) = state.jump(3, "alice".into(), 42).unwrap();
         comments.push(bot_comment(
             &Notice::new(3, &ack, "Moved to the front of the merge queue by alice.")
                 .unwrap()
@@ -570,16 +670,16 @@ mod tests {
             &queue::Check::Missing(vec!["ci/*".into()]),
             9,
         );
-        assert!(state.join(0, missing).is_none());
+        assert!(state.join(0, missing, true).is_none());
         let mut passed = report(&state.waiting[0], &queue::Check::Passed, 10);
         passed.sha = "previous".into();
-        assert!(state.join(0, passed).is_none());
+        assert!(state.join(0, passed, true).is_none());
         let failed = report(
             &state.waiting[0],
             &queue::Check::Failed("check failed".to_owned().into()),
             11,
         );
-        assert!(state.join(0, failed).is_none());
+        assert!(state.join(0, failed, true).is_none());
         assert_eq!(state.entries.len(), 1);
         assert_eq!(
             state.waiting[0].journey.head_checks.as_ref().unwrap().state,
@@ -587,7 +687,7 @@ mod tests {
         );
         let passed = report(&state.waiting[0], &queue::Check::Passed, 12);
         assert!(matches!(
-            state.join(0, passed),
+            state.join(0, passed, true),
             Some(Ack::Join { position: 2, .. })
         ));
         assert!(state.waiting.is_empty());
@@ -620,15 +720,15 @@ mod tests {
             state.waiting.push(e);
         }
         let passing = report(&state.waiting[2], &queue::Check::Passed, 3);
-        push(3, state.join(2, passing).unwrap());
+        push(3, state.join(2, passing, true).unwrap());
         let passing = report(&state.waiting[0], &queue::Check::Passed, 4);
-        push(1, state.join(0, passing).unwrap());
+        push(1, state.join(0, passing, true).unwrap());
         let failed = report(
             &state.waiting[1],
             &queue::Check::Failed("check failed".to_owned().into()),
             5,
         );
-        assert!(state.join(1, failed).is_none());
+        assert!(state.join(1, failed, true).is_none());
         for (number, command, outcome) in [
             (4, None, Outcome::TurnedAway),
             (5, Some(19), Outcome::Cancelled),
@@ -734,5 +834,233 @@ mod tests {
             state.history.last().unwrap().number,
             HISTORY_LIMIT as u64 + 3
         );
+    }
+
+    fn child(number: u64, parent: u64) -> Entry {
+        Entry {
+            base: format!("branch-{parent}"),
+            parent: Some(Parent {
+                number: parent,
+                head: "abcdef".into(),
+            }),
+            ..entry(number, number)
+        }
+    }
+
+    fn numbers(entries: &[Entry]) -> Vec<u64> {
+        entries.iter().map(|e| e.number).collect()
+    }
+
+    fn parent_pr(state: &str, merged: bool, base: &str, head: &str) -> PullRequest {
+        serde_json::from_value(serde_json::json!({
+            "number": 1,
+            "state": state,
+            "merged": merged,
+            "draft": false,
+            "mergeable": true,
+            "title": "Parent",
+            "body": "",
+            "base": {"ref": base, "sha": "base", "repo_id": 1},
+            "head": {"ref": "branch-1", "sha": head, "repo_id": 1},
+            "user": {"id": 1, "login": "alice"},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_stacked_pr_waits_for_its_parent_and_rejects_a_parent_that_moved_or_left() {
+        let parent = child(2, 1).parent.unwrap();
+        let mut state = State {
+            waiting: vec![entry(1, 1)],
+            ..State::default()
+        };
+        let stack = |state: &State, pr: Option<&PullRequest>| state.stack(&parent, pr, "main");
+        assert_eq!(stack(&state, None), Stack::Wait);
+        state.entries.push(state.waiting.remove(0));
+        assert_eq!(stack(&state, None), Stack::Queued);
+        state.entries[0].head = "fedcba".into();
+        assert!(matches!(stack(&state, None), Stack::Reject(r) if r.contains("#1's head changed")));
+
+        let state = State::default();
+        let cases = [
+            (parent_pr("open", false, "main", "abcdef"), Stack::Wait),
+            (parent_pr("closed", true, "main", "abcdef"), Stack::Landed),
+        ];
+        for (pr, expected) in cases {
+            assert_eq!(stack(&state, Some(&pr)), expected);
+        }
+        for (pr, reason) in [
+            (
+                parent_pr("open", false, "main", "fedcba"),
+                "#1's head changed since this PR was queued",
+            ),
+            (
+                parent_pr("closed", false, "main", "abcdef"),
+                "#1 was closed without merging",
+            ),
+            (
+                parent_pr("closed", true, "release", "abcdef"),
+                "#1 was merged into `release`, not `main`",
+            ),
+        ] {
+            assert!(
+                matches!(stack(&state, Some(&pr)), Stack::Reject(r) if r.starts_with(reason)),
+                "{reason}"
+            );
+        }
+        assert_eq!(
+            stack(&state, None),
+            Stack::Reject("#1 no longer exists".into())
+        );
+    }
+
+    #[test]
+    fn a_stacked_pr_joins_only_when_ready_and_so_behind_its_parent() {
+        let mut state = State {
+            entries: vec![entry(5, 5)],
+            waiting: vec![child(2, 1), entry(1, 1)],
+            ..State::default()
+        };
+        let passed = report(&state.waiting[0], &queue::Check::Passed, 10);
+        assert!(state.join(0, passed, false).is_none());
+        assert_eq!(
+            state.waiting[0].journey.head_checks.as_ref().unwrap().state,
+            CheckState::Passed
+        );
+        let passed = report(&state.waiting[1], &queue::Check::Passed, 11);
+        assert!(state.join(1, passed, true).is_some());
+        let passed = report(&state.waiting[0], &queue::Check::Passed, 12);
+        assert!(matches!(
+            state.join(0, passed, true),
+            Some(Ack::Join { position: 3, .. })
+        ));
+        assert_eq!(numbers(&state.entries), [5, 1, 2]);
+        assert_eq!(queue::ancestors(&state.entries, 2), [1]);
+    }
+
+    #[test]
+    fn jump_brings_the_prs_a_stacked_pr_is_stacked_on() {
+        let mut state = State {
+            entries: vec![
+                entry(1, 1),
+                entry(2, 2),
+                child(3, 1),
+                child(4, 3),
+                entry(5, 5),
+            ],
+            ..State::default()
+        };
+        let (ack, ahead) = state.jump(4, "alice".into(), 42).unwrap();
+        assert!(matches!(
+            ack,
+            Ack::Jump {
+                key: 4,
+                sequence: 1
+            }
+        ));
+        assert_eq!(ahead, [3]);
+        assert_eq!(numbers(&state.entries), [1, 3, 4, 2, 5]);
+        let moved: Vec<_> = state
+            .entries
+            .iter()
+            .filter(|e| !e.journey.moves.is_empty())
+            .map(|e| e.number)
+            .collect();
+        assert_eq!(moved, [3, 4]);
+        assert!(state.jump(4, "alice".into(), 43).is_none());
+        assert!(state.jump(3, "alice".into(), 43).is_none());
+
+        // Moving a parent leaves its children behind it.
+        let (_, ahead) = state.jump(5, "alice".into(), 44).unwrap();
+        assert!(ahead.is_empty());
+        assert_eq!(numbers(&state.entries), [5, 1, 3, 4, 2]);
+
+        // A landing in progress keeps the front, even when it is the parent.
+        let built = old_state().entries.remove(0).built;
+        let mut state = State {
+            entries: vec![
+                Entry {
+                    built,
+                    ..entry(1, 1)
+                },
+                entry(5, 5),
+                child(2, 1),
+                child(3, 2),
+            ],
+            pending: Some(Pending {
+                number: 1,
+                command: 1,
+                branch: "main".into(),
+                base: "123abc".into(),
+                sha: "456def".into(),
+                built: None,
+            }),
+            ..State::default()
+        };
+        let (_, ahead) = state.jump(3, "alice".into(), 45).unwrap();
+        assert_eq!(ahead, [2]);
+        assert_eq!(numbers(&state.entries), [1, 2, 3, 5]);
+        assert!(state.entries.iter().all(|e| e.built.is_none()));
+        assert!(state.pending.unwrap().built.is_some());
+        assert!(state.entries[0].journey.moves.is_empty());
+    }
+
+    #[test]
+    fn a_parent_leaving_without_landing_orphans_its_stack_one_level_at_a_time() {
+        let mut state = State {
+            entries: vec![entry(1, 1), child(2, 1), entry(9, 9)],
+            waiting: vec![child(3, 2)],
+            ..State::default()
+        };
+        state.finish(
+            Active::Queued(0),
+            Outcome::Cancelled,
+            "Cancelled by alice".into(),
+            None,
+            None,
+        );
+        let reason = "stacked on #1, which left the merge queue: Cancelled by alice";
+        assert_eq!(state.entries[0].orphaned.as_deref(), Some(reason));
+        assert!(state.entries[1].orphaned.is_none() && state.waiting[0].orphaned.is_none());
+        state.finish(
+            Active::Queued(0),
+            Outcome::Removed,
+            reason.into(),
+            None,
+            None,
+        );
+        assert_eq!(
+            state.waiting[0].orphaned.as_deref(),
+            Some(
+                "stacked on #2, which is stacked on #1, which left the merge queue: Cancelled by alice"
+            )
+        );
+
+        let mut state = State {
+            entries: vec![entry(1, 1), child(2, 1)],
+            ..State::default()
+        };
+        state.finish(
+            Active::Queued(0),
+            Outcome::Landed,
+            "Landed".into(),
+            None,
+            None,
+        );
+        assert!(state.entries[0].orphaned.is_none());
+    }
+
+    #[test]
+    fn recovery_keeps_what_a_waiting_pr_is_stacked_on() {
+        let entry = child(2, 1);
+        let ack = Ack::Waiting {
+            entry: Box::new(entry.clone()),
+        };
+        let mut comment = bot_comment(&Notice::new(2, &ack, "Queued").unwrap().body);
+        comment.pull_request_url = "https://example.test/admin/repo/pulls/2".into();
+        let recovered = State::recover(&[comment], 2).unwrap();
+        let parent = recovered.waiting[0].parent.as_ref().unwrap();
+        assert_eq!((parent.number, parent.head.as_str()), (1, "abcdef"));
+        assert_eq!(recovered.waiting[0].base, "branch-1");
     }
 }

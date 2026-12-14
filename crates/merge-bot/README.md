@@ -26,6 +26,38 @@ fast-forward to a tested queue commit.
 Beside each `merge-queue/N` the bot keeps `refs/merge-queue/N/base` at the commit
 that branch is built on, so `base..merge-queue/N` is exactly what PR N adds.
 
+### Stacked PRs
+
+A PR whose base is the head branch of another open PR in the same repository is
+stacked on that PR, its parent; the chain of parents must reach the default
+branch. The child may come from a fork, but its parent cannot, since a fork's
+branch cannot be a base. A stacked PR may be queued before its parent: it waits
+for its PR checks and for its parent to join, then joins behind it, so a parent
+is always ahead of its children and lands first. Its queue commit is built on
+its parent's from only its own commits, those past the parent's head when it was
+queued, which are what Gitea shows for it. Move to front takes a PR's queued
+parents with it, ahead of it.
+
+Each child records its parent's head. The bot refuses a child that is not based
+on that head, and turns away or removes a child whose parent's head changed,
+whose parent was closed without merging, or whose parent left the queue in any
+way other than landing; the comment names the parent and why it left. A child
+queued to `merge` lands its parent's original commits, so it is refused on a
+parent queued to anything else, and removed if its parent's commits otherwise
+reach the default branch rewritten.
+
+Gitea's merge API only marks a PR merged into its own base, so a child lands
+once Gitea has retargeted it to the default branch. Gitea does that when it
+deletes the landed parent's branch, which the bot only does with **Delete pull
+request branch after merge by default** enabled and Gitea's
+`RETARGET_CHILDREN_ON_MERGE` (the default), so stacked PRs are refused
+without the former. If the parent's branch is kept, for example because it is
+protected, the child is removed and must be retargeted and queued again. Gitea
+re-evaluates approvals against the default branch when it retargets, so the
+landing re-check judges the child by the default branch's rules. It ignores
+Gitea's conflict check there, which still compares the parent's original
+commits with the rewritten ones that landed.
+
 ### Gitea setup and authorization
 
 Use a dedicated bot account with a token scoped to `write:repository`,
@@ -62,8 +94,8 @@ Gitea's merge API cannot check whether an arbitrary commenter could merge a PR:
 `user_can_merge` refers to the authenticated bot. The bot uses Gitea's effective
 protection rule, the comment author's API identity, the collaborator permission
 endpoint, and merge-whitelist usernames and team memberships. It requires an
-open, mergeable, non-draft PR on the default branch and a strategy enabled in
-the TOML. It checks these rules at enqueue and again before pushing
+open, mergeable, non-draft PR on the default branch, or stacked, and a strategy
+enabled in the TOML. It checks these rules at enqueue and again before pushing
 main, including that the PR head and base still match what was queued.
 
 The bot counts at most one current official, non-stale, non-dismissed approval
@@ -72,9 +104,10 @@ including the approval allowlist. It enforces blocking changes requested and
 outstanding official review requests when configured. It does not grant admin
 or bypass-list overrides, count stale approvals, or support signed-commit,
 protected-file, or code-owner constraints. Unknown protection fields fail closed.
-When outdated branches are blocked, the original PR must contain the default
-branch tip at enqueue. At landing the tested queue commit already contains the
-current tip, so the original PR's ancestry is not checked again.
+When outdated branches are blocked, the original PR, or the bottom of its stack,
+must contain the default branch tip at enqueue. At landing the tested queue
+commit already contains the current tip, so the original PR's ancestry is not
+checked again.
 
 Each configured status context glob must match at least one status, and all
 latest matching statuses must pass. Without required contexts, the combined

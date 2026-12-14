@@ -221,6 +221,8 @@ pub struct BranchCommit {
 
 #[derive(Deserialize)]
 pub struct PullRequest {
+    #[serde(default)]
+    pub number: u64,
     pub state: String,
     pub merged: bool,
     pub draft: bool,

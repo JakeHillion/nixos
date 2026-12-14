@@ -291,15 +291,65 @@ fn check_reviews(rule: &Protection, pr: &PullRequest, reviews: Vec<Review>) -> R
     Ok(())
 }
 
-pub fn check_pull(pr: &PullRequest, base: &str) -> Result<()> {
+/// Checks the PR targets `base`. Gitea's `mergeable` is skipped for a stacked PR whose
+/// parent has landed: retargeted, its history still has the parent's original commits,
+/// which conflict with the rewritten ones the queue landed but which the queue never uses.
+pub fn check_pull(pr: &PullRequest, base: &str, mergeable: bool) -> Result<()> {
     ensure!(pr.open(), "PR is closed or merged");
     ensure!(
         pr.base.branch == base,
         "PR is not targeting the default branch"
     );
     ensure!(
-        !pr.draft && pr.mergeable,
+        !pr.draft && (pr.mergeable || !mergeable),
         "PR is not mergeable (draft, conflicting or not yet checked by Gitea)"
+    );
+    Ok(())
+}
+
+/// The open PR a stacked PR is stacked on: the one whose head branch, in this
+/// repository, is the PR's base. That PR's own chain must reach `default`.
+pub fn parent<'a>(
+    pr: &PullRequest,
+    open: &'a [PullRequest],
+    default: &str,
+) -> Result<&'a PullRequest> {
+    let mut seen = vec![pr.number];
+    let mut base = &pr.base.branch;
+    let mut first = None;
+    while base != default {
+        let mut heads = open
+            .iter()
+            .filter(|p| p.head.repo_id == pr.base.repo_id && &p.head.branch == base);
+        let parent = heads.next().with_context(|| {
+            format!("PR base `{base}` is neither the default branch nor the head branch of an open PR in this repository")
+        })?;
+        if let Some(other) = heads.next() {
+            bail!(
+                "PR base `{base}` is the head branch of both #{} and #{}",
+                parent.number,
+                other.number
+            );
+        }
+        ensure!(
+            !seen.contains(&parent.number),
+            "stacked PRs form a cycle through #{}",
+            parent.number
+        );
+        seen.push(parent.number);
+        first.get_or_insert(parent);
+        base = &parent.base.branch;
+    }
+    first.context("PR is not stacked")
+}
+
+/// Merging a stacked PR lands its parent's original commits, so the parent must
+/// land them unchanged too.
+pub fn check_stacked_strategy(strategy: Strategy, parent: u64, theirs: Strategy) -> Result<()> {
+    ensure!(
+        strategy != Strategy::Merge || theirs == Strategy::Merge,
+        "cannot merge a PR stacked on #{parent}, which is queued to {}: merging would also bring in #{parent}'s original commits; use rebase, rebase-merge or squash",
+        theirs.name()
     );
     Ok(())
 }
@@ -409,6 +459,89 @@ mod tests {
         assert_eq!(
             check(pull(1, "feature"), &feature, &[pull(1, "feature")]),
             Err("another open PR uses the branch".into())
+        );
+    }
+
+    fn pr(number: u64, head_repo: u64, head: &str, base: &str) -> PullRequest {
+        let mut pr = pull(head_repo, head);
+        pr["number"] = json!(number);
+        pr["base"]["ref"] = json!(base);
+        from_value(pr).unwrap()
+    }
+
+    #[test]
+    fn a_stacked_pr_is_stacked_on_the_same_repository_pr_heading_its_base() {
+        let open = [
+            pr(10, 1, "a", "main"),
+            pr(11, 1, "b", "a"),
+            pr(12, 1, "c", "b"),
+            pr(20, 2, "fork", "main"),
+            pr(30, 1, "x", "y"),
+            pr(31, 1, "y", "x"),
+            pr(40, 1, "d", "release"),
+            pr(50, 1, "twice", "main"),
+            pr(51, 1, "twice", "a"),
+        ];
+        let parent = |number: u64, head_repo, head, base| {
+            parent(&pr(number, head_repo, head, base), &open, "main")
+                .map(|p| p.number)
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(parent(11, 1, "b", "a"), Ok(10));
+        assert_eq!(parent(12, 1, "c", "b"), Ok(11));
+        assert_eq!(parent(13, 3, "from-a-fork", "c"), Ok(12));
+        assert_eq!(
+            parent(21, 1, "e", "fork"),
+            Err("PR base `fork` is neither the default branch nor the head branch of an open PR in this repository".into())
+        );
+        assert_eq!(
+            parent(41, 1, "f", "d"),
+            Err("PR base `release` is neither the default branch nor the head branch of an open PR in this repository".into())
+        );
+        assert_eq!(
+            parent(32, 1, "z", "x"),
+            Err("stacked PRs form a cycle through #30".into())
+        );
+        assert_eq!(
+            parent(52, 1, "g", "twice"),
+            Err("PR base `twice` is the head branch of both #50 and #51".into())
+        );
+    }
+
+    #[test]
+    fn only_a_merge_may_stack_on_a_merge() {
+        use Strategy::*;
+        for parent in [Merge, Rebase, RebaseMerge, Squash] {
+            for strategy in [Rebase, RebaseMerge, Squash] {
+                assert!(check_stacked_strategy(strategy, 7, parent).is_ok());
+            }
+        }
+        assert!(check_stacked_strategy(Merge, 7, Merge).is_ok());
+        for parent in [Rebase, RebaseMerge, Squash] {
+            let error = check_stacked_strategy(Merge, 7, parent).unwrap_err();
+            assert!(
+                error.to_string().starts_with(&format!(
+                    "cannot merge a PR stacked on #7, which is queued to {}",
+                    parent.name()
+                )),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_landing_stacked_pr_need_not_be_mergeable_in_gitea() {
+        let mut conflicting = pr(11, 1, "b", "main");
+        conflicting.mergeable = false;
+        assert!(check_pull(&conflicting, "main", true).is_err());
+        assert!(check_pull(&conflicting, "main", false).is_ok());
+        conflicting.draft = true;
+        assert!(check_pull(&conflicting, "main", false).is_err());
+        assert_eq!(
+            check_pull(&pr(11, 1, "b", "a"), "main", false)
+                .unwrap_err()
+                .to_string(),
+            "PR is not targeting the default branch"
         );
     }
 }

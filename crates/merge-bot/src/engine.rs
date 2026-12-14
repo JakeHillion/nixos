@@ -13,6 +13,17 @@ pub enum Strategy {
     Squash,
 }
 
+impl Strategy {
+    pub fn name(self) -> &'static str {
+        match self {
+            Strategy::Merge => "merge",
+            Strategy::Rebase => "rebase",
+            Strategy::RebaseMerge => "rebase-merge",
+            Strategy::Squash => "squash",
+        }
+    }
+}
+
 pub struct Pull<'a> {
     pub number: u64,
     pub title: &'a str,
@@ -20,6 +31,8 @@ pub struct Pull<'a> {
     pub branch: &'a str,
     pub base: &'a str,
     pub head: &'a str,
+    /// For a stacked PR, its parent's head: the PR's commits are those past it.
+    pub since: Option<&'a str>,
     pub author_name: &'a str,
     pub author_email: &'a str,
 }
@@ -183,6 +196,18 @@ impl Git {
         self.checked(&["cat-file", "commit", sha], None)
     }
 
+    /// The PR's own commits, oldest first. A stacked PR's are those past its parent's
+    /// head, as Gitea shows them, less any the queue base already has.
+    fn commits(&self, tip: &str, pull: &Pull<'_>) -> Result<String> {
+        let exclude = match pull.since {
+            Some(since) => vec![format!("^{since}"), format!("^{tip}")],
+            None => vec![format!("^{}", self.text(&["merge-base", tip, pull.head])?)],
+        };
+        let mut args = vec!["rev-list", "--topo-order", "--reverse", pull.head];
+        args.extend(exclude.iter().map(String::as_str));
+        self.text(&args)
+    }
+
     pub fn apply(&self, strategy: Strategy, tip: &str, pull: &Pull<'_>) -> Result<Applied> {
         let merge_message = format!(
             "Merge pull request '{}' (#{}) from {} into {}\n",
@@ -194,6 +219,17 @@ impl Git {
             ));
         }
         match strategy {
+            Strategy::Merge
+                if pull
+                    .since
+                    .map(|since| self.ancestor(since, tip))
+                    .transpose()?
+                    == Some(false) =>
+            {
+                Ok(Applied::Rejected(
+                    "merging would also bring in the original commits of the PR it is stacked on, which the queue rewrote; use rebase, rebase-merge or squash".into(),
+                ))
+            }
             Strategy::Merge => match self.tree(tip, pull.head, None)? {
                 Applied::Commit(tree) => Ok(Applied::Commit(self.commit(
                     &tree,
@@ -204,18 +240,12 @@ impl Git {
                 rejected => Ok(rejected),
             },
             Strategy::Squash => {
-                let Applied::Commit(tree) = self.tree(tip, pull.head, None)? else {
+                let Applied::Commit(tree) = self.tree(tip, pull.head, pull.since)? else {
                     return Ok(Applied::Rejected(
                         "does not apply cleanly (squash conflict)".into(),
                     ));
                 };
-                let base = self.text(&["merge-base", tip, pull.head])?;
-                let commits = self.text(&[
-                    "rev-list",
-                    "--topo-order",
-                    "--reverse",
-                    &format!("{base}..{}", pull.head),
-                ])?;
+                let commits = self.commits(tip, pull)?;
                 let mut message = format!("{} (#{})\n", pull.title, pull.number);
                 if !pull.body.is_empty() {
                     message.push('\n');
@@ -239,13 +269,7 @@ impl Git {
                 Ok(Applied::Commit(sha))
             }
             Strategy::Rebase | Strategy::RebaseMerge => {
-                let base = self.text(&["merge-base", tip, pull.head])?;
-                let commits = self.text(&[
-                    "rev-list",
-                    "--topo-order",
-                    "--reverse",
-                    &format!("{base}..{}", pull.head),
-                ])?;
+                let commits = self.commits(tip, pull)?;
                 let committer = self.text(&["var", "GIT_COMMITTER_IDENT"])?;
                 let mut parent = tip.to_owned();
                 for original in commits.lines() {
