@@ -102,8 +102,8 @@ in
             thp = "nSYmMx9CiJHTLUq4fbduhHQUKLXo7_FeZ6XIR5aiiDM";
             wan = "http://37.27.136.99:7654";
           };
-          "li.pop.${domain}" = {
-            thp = "_rbDZVBx35wwUu36P7C-DlQJhQQt4zO8g6r5prT0RWs";
+          "goose.pop.${domain}" = {
+            thp = "I_6vrL1jjZvNrpxQ1gmTBmiPwxzJYh6gdclTpc1_d60";
             wan = "http://80.229.251.26:7654";
           };
         };
@@ -136,7 +136,7 @@ in
               "cyclone.gw.${domain}" = "wan";
               "boron.cx.${domain}" = "wan";
               "iceman.cx.${domain}" = "wan";
-              "li.pop.${domain}" = "wan";
+              "goose.pop.${domain}" = "wan";
             };
             clients = [
               "boron.cx.${domain}"
