@@ -32,6 +32,10 @@
       '';
     };
 
+    networking.firewall.interfaces.enp1s0.allowedUDPPorts = [
+      4242 # Nebula Lighthouse
+    ];
+
     custom.tang = {
       enable = true;
       networkingModule = "igc";
