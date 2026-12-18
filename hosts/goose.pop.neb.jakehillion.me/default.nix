@@ -36,6 +36,9 @@
       4242 # Nebula Lighthouse
     ];
 
+    # goose joined an already running etcd cluster rather than bootstrapping it.
+    services.etcd.initialClusterState = "existing";
+
     custom.tang = {
       enable = true;
       networkingModule = "igc";
