@@ -16,9 +16,6 @@ nix fmt
 # Run all checks (linting + tests)
 nix flake check --all-systems
 
-# Build Raspberry Pi SD card image
-nix build '.#nixosConfigurations."li.pop.neb.jakehillion.me".config.formats.sd-aarch64'
-
 # Regenerate test snapshots
 nix run .#generate-snapshots
 
