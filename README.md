@@ -37,16 +37,6 @@ Edit every agenix-rekey source, in either tier, with the devshell's `agent-secre
 
 `agent-secret rekey` writes the same `secrets/rekeyed/<hostname>/` files that `agenix rekey` would, which `agenix rekey -a` then skips as already rekeyed. `agenix rekey -a` still rekeys everything else. It also `git rm`s committed rekeyed outputs that no host tracks any more, which the `rekeyed-secrets` flake check rejects.
 
-### Building Raspberry Pi images
-
-Raspberry Pi images that support headless SSH can be built as follows:
-
-    nix build '.#nixosConfigurations."li.pop.neb.jakehillion.me".config.formats.sd-aarch64'
-
-Although this will have some support for Nebula it will not be authenticated without further setup. This is because each device generates its own signing key that still needs to be signed by the CA.
-
-This command should be run on a Linux machine with an aarch64 processor or binfmt misc support (`rooster.cx` and `merlin.rig` at the time of writing). When creating Pi images you might need to comment out or update the existing file system UUID.
-
 ### Building on another system
 
 Some systems are very slow at rebuilding themselves, with one example being Boron struggling to build Mongo. Currently I have no centralised build process so we don't have signed images. This process works:
