@@ -109,6 +109,12 @@
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        # The uploader's user and state directory, so the state it saves is
+        # the uploader's to read.
+        DynamicUser = true;
+        User = "systemd-journal-upload";
+        StateDirectory = "systemd/journal-upload";
+        SupplementaryGroups = [ "systemd-journal" ];
         ExecStart = "${pkgs.coreutils}/bin/true";
         ExecStop = "${config.systemd.package}/lib/systemd/systemd-journal-upload --save-state --follow=no";
         TimeoutStopSec = "30s";
