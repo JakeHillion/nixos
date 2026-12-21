@@ -267,11 +267,6 @@ in
           port = 8565;
         };
 
-        voice.transcriber = {
-          host = "127.0.0.1";
-          port = 10300;
-        };
-
         integrations.mqtt = {
           broker = "mqtt.home.${config.ogygia.domain}";
           port = 1883;
