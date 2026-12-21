@@ -37,6 +37,11 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    custom.sidecars = {
+      faster-whisper.enable = true;
+      piper.enable = true;
+    };
+
     # The caddy vhost below solves DNS-01 challenges against the acme-dns-api on
     # ${acmeApiHost}:8553 over Nebula. Grant that path at the point of use so it
     # doesn't depend on the broad legacy-full-access group (see modules/www/nebula.nix).
@@ -151,22 +156,6 @@ in
           CREATE ROLE "hass" WITH LOGIN;
           CREATE DATABASE "homeassistant" WITH OWNER "hass" ENCODING "utf8";
         '';
-      };
-
-      wyoming = {
-        piper.servers.default = {
-          enable = true;
-          uri = "tcp://0.0.0.0:10200";
-
-          voice = "en_GB-southern_english_female-low";
-        };
-
-        faster-whisper.servers.default = {
-          enable = true;
-          uri = "tcp://0.0.0.0:10300";
-
-          language = "en";
-        };
       };
 
       matter-server = {

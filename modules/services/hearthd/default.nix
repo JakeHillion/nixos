@@ -92,6 +92,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    custom.sidecars.faster-whisper.enable = true;
+
     age.secrets = lib.mkMerge [
       (builtins.listToAttrs (map
         (name: {
@@ -266,6 +268,8 @@ in
           listen = "127.0.0.1";
           port = 8565;
         };
+
+        voice.transcriber = config.custom.sidecars.faster-whisper.endpoint;
 
         integrations.mqtt = {
           broker = "mqtt.home.${config.ogygia.domain}";

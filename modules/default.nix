@@ -20,6 +20,7 @@
     ./rekey.nix
     ./sched_ext.nix
     ./services
+    ./sidecars
     ./shell
     ./ssh
     ./storj.nix
