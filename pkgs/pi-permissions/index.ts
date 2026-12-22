@@ -23,6 +23,8 @@ import {
 import { resolveToCwd } from "./provenance.ts";
 
 export const MODEL = "openai/gpt-6.2-sol:high";
+export const MODEL_FLAG = "approver-model";
+export const MODEL_EVENT = "permissions:approver-model";
 export const ROOT_FLAG = "permission-root-session";
 export const ROOT_EVENT = "permissions:root-session";
 const READ_ONLY = new Set(["read", "grep", "find", "ls"]);
@@ -37,7 +39,7 @@ export type Layer = "builtin-readonly" | "cwd-edit" | "scratchpad-edit" | "agent
 
 export interface Deps {
 	agentPolicy(call: ProposedCall): Promise<string | undefined>;
-	review(req: ReviewRequest, baseline: Baseline | undefined, signal: AbortSignal | undefined): Promise<ReviewResult>;
+	review(req: ReviewRequest, baseline: Baseline | undefined, model: string, signal: AbortSignal | undefined): Promise<ReviewResult>;
 	baseline(cwd: string): Promise<Baseline | undefined>;
 	scratchRoot: string;
 	policySha256: string;
@@ -78,11 +80,11 @@ function defaultDeps(): Deps {
 	const policy = readFileSync("@out@/policy.md", "utf8");
 	return {
 		agentPolicy,
-		review: (req, baseline, signal) =>
+		review: (req, baseline, model, signal) =>
 			review(req, {
 				pi: "@pi@",
 				policy,
-				model: MODEL,
+				model,
 				provenanceExtension: "@out@/provenance.ts",
 				baseline,
 				signal,
@@ -151,6 +153,12 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 		description: "Session file of the root agent, whose user messages authorise this agent's tool calls",
 		type: "string",
 	});
+	pi.registerFlag(MODEL_FLAG, {
+		description: "Model that reviews tool calls, as a model catalog name",
+		type: "string",
+		default: MODEL,
+	});
+	const model = () => pi.getFlag(MODEL_FLAG) as string;
 
 	// Pi checks a whole batch of calls before running any of them in parallel, so a call
 	// could be judged against a file a sibling call then changes. One sequential tool
@@ -185,6 +193,7 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 			}
 		}
 		pi.events.emit(ROOT_EVENT, rootFile ?? "");
+		pi.events.emit(MODEL_EVENT, model());
 		scratchpad = makeScratchpad(deps.scratchRoot, ctx.sessionManager.getSessionId());
 	});
 
@@ -216,6 +225,7 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 		const result = await deps.review(
 			{ userMessages: userMessages(ctx), call, sessionGrants: [...new Set(grants.values())], scratchpad },
 			baseline,
+			model(),
 			ctx.signal,
 		);
 		const d = result.decision;
@@ -262,7 +272,7 @@ export function register(pi: ExtensionAPI, deps: Deps) {
 				cache_read_tokens: v.review.usage.cacheRead,
 				cache_write_tokens: v.review.usage.cacheWrite,
 			}),
-			model: MODEL,
+			model: model(),
 			policy_sha256: deps.policySha256,
 		};
 		const logFile = rootFile?.replace(/\.jsonl$/, "/permissions.jsonl");
