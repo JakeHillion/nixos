@@ -6,9 +6,9 @@ let
   hostname = "mx.jakehillion.me";
   mx = config.custom.network.devices.mx;
   ipv4 = mx.net.dmz.ipv4;
-  ipv6 = "2a11:2646:14b6:2::1";
+  ipv6 = mx.net.dmz.ipv6;
   gateway4 = config.custom.network.networks.dmz.gateway;
-  gateway6 = "fe80::1";
+  gateway6 = config.custom.network.networks.dmz.gateway6;
 
   stateDirs = {
     "/var/lib/mail" = "mail";

@@ -68,6 +68,12 @@ in
             description = "Public IPv4 prefix the ISP routes to the router, whose addresses are on-link on the network.";
           };
 
+          routed6 = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Public IPv6 prefix the ISP routes to the router, whose addresses are on-link on the network. Hosts on it are configured statically.";
+          };
+
           router = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
@@ -84,8 +90,11 @@ in
           gateway6 = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             readOnly = true;
-            default = if config.ipv6 != null then "${lib.lists.head (lib.strings.splitString "/" config.ipv6)}1" else null;
-            description = "IPv6 address of the router on the network: the first address of its prefix.";
+            default =
+              if config.ipv6 != null then "${lib.lists.head (lib.strings.splitString "/" config.ipv6)}1"
+              else if config.routed6 != null then "fe80::1"
+              else null;
+            description = "IPv6 address of the router on the network: the first address of its prefix, or a fixed link-local address on a network that only has a routed prefix.";
           };
 
           pool = lib.mkOption {
@@ -149,6 +158,12 @@ in
                   type = lib.types.enum [ "dhcp" "static" "none" ];
                   default = "dhcp";
                   description = "How the interface gets its address on the network: from DHCP, configured statically on the device, or not at all.";
+                };
+
+                ipv6 = lib.mkOption {
+                  type = lib.types.nullOr lib.types.str;
+                  default = null;
+                  description = "Static IPv6 address of the interface on the network.";
                 };
 
                 tagged = lib.mkOption {

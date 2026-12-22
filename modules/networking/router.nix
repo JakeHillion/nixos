@@ -123,12 +123,6 @@ in
       description = "Static WAN IP address for NAT reflection/loopback (even if the WAN interface uses DHCP)";
     };
 
-    routedSubnets = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      description = "Public IPv4 subnets the ISP routes to the WAN address. Traffic sourced from them leaves the WAN without masquerading.";
-    };
-
     extraForwardRules = lib.mkOption {
       type = lib.types.lines;
       default = "";
@@ -159,6 +153,11 @@ in
 
       # Filter networks that have DHCP enabled
       dhcpNetworks = lib.attrsets.filterAttrs (_: netCfg: netCfg.pool != null) networks;
+
+      # Networks carrying a public prefix the ISP routes here, whose hosts
+      # use their public addresses directly
+      publicNetworks = lib.attrsets.filterAttrs (_: netCfg: netCfg.routed4 != null || netCfg.routed6 != null) networks;
+      routed4 = lib.lists.filter (prefix: prefix != null) (lib.attrsets.mapAttrsToList (_: netCfg: netCfg.routed4) networks);
 
       # Networks with an IPv6 prefix, in VLAN order
       slaacNetworks = lib.lists.sort (a: b: networks.${a}.vlan < networks.${b}.vlan)
@@ -239,9 +238,9 @@ in
                   prefixLength = ip.prefixLength netCfg.ipv4;
                 }
               ];
-              ipv6.addresses = lib.lists.optional (netCfg.ipv6 != null) {
+              ipv6.addresses = lib.lists.optional (netCfg.gateway6 != null) {
                 address = netCfg.gateway6;
-                prefixLength = ip.prefixLength netCfg.ipv6;
+                prefixLength = if netCfg.ipv6 != null then ip.prefixLength netCfg.ipv6 else 64;
               };
             })
             networks;
@@ -360,7 +359,7 @@ in
                 type nat hook postrouting priority filter; policy accept;
 
                 # Masquerade outgoing WAN traffic
-                oifname "${cfg.wanInterface}" ${lib.strings.optionalString (cfg.routedSubnets != [ ]) "ip saddr != { ${lib.strings.concatStringsSep ", " cfg.routedSubnets} } "}masquerade
+                oifname "${cfg.wanInterface}" ${lib.strings.optionalString (routed4 != [ ]) "ip saddr != { ${lib.strings.concatStringsSep ", " routed4} } "}masquerade
 
                 # Extra NAT rules
                 ${cfg.extraNatRules}
@@ -369,6 +368,20 @@ in
           '';
         };
       };
+
+      # Public addresses are only valid as sources from their own network
+      networking.nftables.tables = lib.attrsets.mapAttrs'
+        (netName: netCfg: lib.attrsets.nameValuePair "${netName}-antispoof" {
+          family = "inet";
+          content = ''
+            chain prerouting {
+              type filter hook prerouting priority raw; policy accept;
+              ${lib.strings.optionalString (netCfg.routed4 != null) ''iifname != "${netName}" ip saddr ${netCfg.routed4} counter drop comment "${netName} IPv4 prefix from elsewhere"''}
+              ${lib.strings.optionalString (netCfg.routed6 != null) ''iifname != "${netName}" ip6 saddr ${netCfg.routed6} counter drop comment "${netName} IPv6 prefix from elsewhere"''}
+            }
+          '';
+        })
+        publicNetworks;
 
       # Configure kernel IP forwarding for routing
       boot.kernel.sysctl = {
@@ -415,7 +428,14 @@ in
       # state, which holds network-online.target until wait-online times out.
       {
         "40-${cfg.interface}".linkConfig.RequiredForOnline = "no";
-      });
+      } //
+      # A routed public prefix is on-link on its network
+      lib.attrsets.mapAttrs'
+        (netName: netCfg: lib.attrsets.nameValuePair "40-${netName}" {
+          routes = map (prefix: { Destination = prefix; })
+            (lib.lists.filter (prefix: prefix != null) [ netCfg.routed4 netCfg.routed6 ]);
+        })
+        publicNetworks);
 
       custom.impermanence.extraDirs = lib.mkIf (config.custom.impermanence.enable && dhcpNetworks != { }) [
         "/var/lib/private/kea"

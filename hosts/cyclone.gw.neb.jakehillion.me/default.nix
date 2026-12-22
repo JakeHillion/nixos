@@ -67,7 +67,6 @@ in
       wanInterface = "olilo";
       uplinkInterface = "enp3s0";
       staticWanIP = "51.241.193.85";
-      routedSubnets = [ networks.dmz.routed4 ];
 
       networks = {
         lan = {
@@ -172,13 +171,13 @@ in
 
         # DMZ: only listed services in, and out to Olilo only from public addresses
         oifname "dmz" ip daddr ${devices.mx.net.dmz.ipv4} tcp dport { 25, 80, 465, 587, 993 } counter accept comment "Mail"
-        oifname "dmz" ip6 daddr 2a11:2646:14b6:2::1 tcp dport { 25, 80, 465, 587, 993 } counter accept comment "Mail IPv6"
+        oifname "dmz" ip6 daddr ${devices.mx.net.dmz.ipv6} tcp dport { 25, 80, 465, 587, 993 } counter accept comment "Mail IPv6"
         oifname "dmz" meta l4proto { icmp, ipv6-icmp } counter accept comment "ICMP to DMZ"
         oifname "dmz" ct state { established, related } counter accept comment "Established to DMZ"
         # Outbound mail goes through the relay, so direct SMTP from the DMZ is never legitimate
         iifname "dmz" oifname "${wan}" tcp dport 25 counter drop comment "Direct SMTP from DMZ"
         iifname "dmz" oifname "${wan}" ip saddr ${networks.dmz.routed4} counter accept comment "DMZ to Olilo"
-        iifname "dmz" oifname "${wan}" ip6 saddr 2a11:2646:14b6:2::/64 counter accept comment "DMZ IPv6 to Olilo"
+        iifname "dmz" oifname "${wan}" ip6 saddr ${networks.dmz.routed6} counter accept comment "DMZ IPv6 to Olilo"
         iifname "dmz" ct state { established, related } counter accept comment "Established from DMZ"
       '';
       extraInputRules = ''
@@ -243,29 +242,6 @@ in
           type filter hook forward priority mangle; policy accept;
           oifname "olilo" tcp flags syn tcp option maxseg size set rt mtu comment "Clamp MSS to tunnel MTU"
           iifname "olilo" tcp flags syn tcp option maxseg size set rt mtu comment "Clamp MSS to tunnel MTU"
-        }
-      '';
-    };
-
-    ## DMZ: the Olilo-routed /29 and a /64 are on-link, with a fixed
-    ## link-local address as the IPv6 gateway
-    networking.interfaces.dmz.ipv6.addresses = [{
-      address = "fe80::1";
-      prefixLength = 64;
-    }];
-    systemd.network.networks."40-dmz".routes = [
-      { Destination = networks.dmz.routed4; }
-      { Destination = "2a11:2646:14b6:2::/64"; }
-    ];
-
-    # Public DMZ addresses are only valid as sources from the DMZ
-    networking.nftables.tables.dmz-antispoof = {
-      family = "inet";
-      content = ''
-        chain prerouting {
-          type filter hook prerouting priority raw; policy accept;
-          iifname != "dmz" ip saddr ${networks.dmz.routed4} counter drop comment "Routed /29 outside the DMZ"
-          iifname != "dmz" ip6 saddr 2a11:2646:14b6:2::/64 counter drop comment "DMZ /64 outside the DMZ"
         }
       '';
     };
