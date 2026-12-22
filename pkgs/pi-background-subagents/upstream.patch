@@ -20,16 +20,17 @@
  	return results;
  }
  
-@@ -314,6 +318,8 @@
+@@ -314,6 +318,9 @@
  interface DispatchDefaults {
  	model?: string;
  	thinkingLevel?: ThinkingLevel;
 +	rootSession?: string;
++	approverModel?: string;
 +	sessionDir?: string;
  }
  
  interface ProcessOutcome {
-@@ -386,7 +392,10 @@
+@@ -386,7 +393,11 @@
  		);
  	}
  
@@ -38,10 +39,11 @@
 +		? ["--mode", "json", "-p", "--session-dir", dispatchDefaults.sessionDir]
 +		: ["--mode", "json", "-p", "--no-session"];
 +	args.push(`--permission-root-session=${dispatchDefaults.rootSession ?? ""}`);
++	if (dispatchDefaults.approverModel) args.push(`--approver-model=${dispatchDefaults.approverModel}`);
  	const inheritsDispatchConfig = !agent.model;
  	const model = agent.model ?? dispatchDefaults.model;
  	if (model) args.push("--model", model);
-@@ -434,12 +443,14 @@
+@@ -434,12 +445,14 @@
  		args.push(`Task: ${task}`);
  		emitUpdate();
  		let wasAborted = false;
@@ -59,7 +61,7 @@
  			let buffer = "";
  
  			const processLine = (line: string) => {
-@@ -481,23 +492,21 @@
+@@ -481,23 +494,21 @@
  				if (settled) return;
  				settled = true;
  				closed = true;
@@ -88,7 +90,7 @@
  					stdio: ["ignore", "pipe", "pipe"],
  				});
  			} catch (error) {
-@@ -519,9 +528,6 @@
+@@ -519,9 +530,6 @@
  			proc.stderr?.on("data", (data) => {
  				currentResult.stderr += data.toString();
  			});
@@ -98,7 +100,7 @@
  			proc.on("close", (code, terminationSignal) => {
  				if (buffer.trim()) processLine(buffer);
  				finish({ code, signal: terminationSignal });
-@@ -607,6 +613,12 @@
+@@ -607,6 +615,17 @@
  });
  
  export default function (pi: ExtensionAPI) {
@@ -107,20 +109,26 @@
 +	pi.events.on("permissions:root-session", (file) => {
 +		rootSession = file as string | undefined;
 +	});
++	// Subagents are reviewed by the same approver model.
++	let approverModel: string | undefined;
++	pi.events.on("permissions:approver-model", (model) => {
++		approverModel = model as string | undefined;
++	});
 +
  	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
  	pi.on("tool_result", (event) => {
  		if (event.toolName !== "subagent") return;
-@@ -630,6 +642,8 @@
+@@ -630,6 +649,9 @@
  			const dispatchDefaults: DispatchDefaults = {
  				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
  				thinkingLevel: ctx.thinkingLevel,
 +				rootSession,
++				approverModel,
 +				sessionDir: ctx.sessionManager.getSessionFile()?.replace(/\.jsonl$/, "/subagents"),
  			};
  			const discovery = discoverAgents(ctx.cwd, agentScope);
  			const agents = discovery.agents;
-@@ -694,11 +708,12 @@
+@@ -694,11 +716,12 @@
  					const ok = await ctx.ui.confirm(
  						"Run project-local agents?",
  						`Sources:\n${sources}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
