@@ -22,6 +22,9 @@
     },
     "sync_signal": {
       "level_db": -40
+    },
+    "clock": {
+      "ntp_server": "10.239.19.1"
     }
   },
   "root": {
