@@ -6,6 +6,7 @@
     ./host.nix
     ./registry.nix
     ./router.nix
+    ./time.nix
   ];
 
   options.custom.network.self = lib.mkOption {
