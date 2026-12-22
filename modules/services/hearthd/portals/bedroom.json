@@ -21,7 +21,7 @@
       "pipeline_id": ""
     },
     "sync_signal": {
-      "volume_percent": 1
+      "level_db": -40
     }
   },
   "root": {
