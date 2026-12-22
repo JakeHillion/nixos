@@ -76,7 +76,7 @@ in
               sundown = "172.20.0.19";
             };
             storage = {
-              theon = "172.20.0.12";
+              # theon = "172.20.0.12"; # removed 22/12/2026
             };
             tick = {
               iceman = "172.20.0.14"; # removed 06/07/2025
