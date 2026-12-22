@@ -185,10 +185,6 @@ in
         # Olilo: DHCPv6-PD replies
         meta nfproto ipv6 iifname "olilo" udp sport 547 udp dport 546 counter accept comment "Olilo DHCPv6 client"
       '';
-      extraNatRules = ''
-        # WireGuard NAT masquerading
-        iifname "wg0" oifname "${wan}" masquerade comment "WireGuard NAT"
-      '';
     };
 
     ## Olilo L2TP: the WAN, carrying the static IPv4 and IPv6. The tunnel runs
