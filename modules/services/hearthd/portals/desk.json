@@ -19,6 +19,9 @@
       "enabled": true,
       "base_url": "https://homeassistant.iot.home.jakehillion.me",
       "pipeline_id": ""
+    },
+    "sync_signal": {
+      "volume_percent": 1
     }
   },
   "root": {
