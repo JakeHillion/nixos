@@ -247,8 +247,6 @@ in
       '';
     };
 
-    boot.kernel.sysctl."net.ipv6.conf.all.forwarding" = true;
-
     ## DMZ: the Olilo-routed /29 and a /64 are on-link, with a fixed
     ## link-local address as the IPv6 gateway
     networking.interfaces.dmz.ipv6.addresses = [{
@@ -327,43 +325,6 @@ in
 
     # Disable systemd-timesyncd since we're using chrony
     services.timesyncd.enable = false;
-
-    ## IPv6: SLAAC with a global /64 from the Olilo /48 on LAN, ULA on IoT
-    networking.interfaces.lan.ipv6.addresses = [{
-      address = "2a11:2646:14b6:1::1";
-      prefixLength = 64;
-    }];
-    networking.interfaces.iot.ipv6.addresses = [{
-      address = "fd57:5aa6:c07e::1";
-      prefixLength = 64;
-    }];
-
-    services.radvd = {
-      enable = true;
-      config = ''
-        interface lan {
-          AdvSendAdvert on;
-          AdvManagedFlag off;
-          AdvOtherConfigFlag off;
-          prefix 2a11:2646:14b6:1::/64 {
-            AdvOnLink on;
-            AdvAutonomous on;
-            AdvRouterAddr on;
-          };
-        };
-        interface iot {
-          AdvSendAdvert on;
-          AdvManagedFlag off;
-          AdvOtherConfigFlag off;
-          AdvDefaultLifetime 0;
-          prefix fd57:5aa6:c07e::/64 {
-            AdvOnLink on;
-            AdvAutonomous on;
-            AdvRouterAddr on;
-          };
-        };
-      '';
-    };
 
     ## Knot DNS - public listen address
     services.knot.settings.server.listen = [
