@@ -269,6 +269,10 @@ in
           port = 8565;
         };
 
+        kiosks = lib.genAttrs [ "bedroom" "desk" "hallway" ] (name: {
+          template = "${./kiosks + "/${name}.json"}";
+        });
+
         voice.transcriber = config.custom.sidecars.faster-whisper.endpoint;
 
         integrations.mqtt = {
@@ -280,6 +284,10 @@ in
         };
 
         integrations.metno = {
+          locations = [ "home" ];
+        };
+
+        integrations.sun = {
           locations = [ "home" ];
         };
 
