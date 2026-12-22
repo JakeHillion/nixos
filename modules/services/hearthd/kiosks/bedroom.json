@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "settings": {
+    "snapcast": {
+      "enabled": true,
+      "host": "stinger.iot.home.jakehillion.me",
+      "volume_sync": true,
+      "port": 1704
+    },
+    "wake_word": {
+      "enabled": true,
+      "model": "hey_mycroft"
+    },
+    "voice": {
+      "enabled": true,
+      "base_url": "https://homeassistant.iot.home.jakehillion.me",
+      "pipeline_id": ""
+    }
+  },
+  "root": {
+    "type": "photo_screensaver",
+    "mode": "solar",
+    "timezone": "Europe/London",
+    "weather": { "$": "weather_home" },
+    "sun": { "$": "home_sun.endpoints.1.clusters.SunPosition" },
+    "dwell_seconds": 15,
+    "rollover_hour": 4,
+    "photos": [
+      "https://hearthd.iot.home.jakehillion.me/static/screensavers/landscape/canyonlands/metadata.json",
+      "https://hearthd.iot.home.jakehillion.me/static/screensavers/landscape/catalina-little-harbor/metadata.json",
+      "https://hearthd.iot.home.jakehillion.me/static/screensavers/landscape/glacier/metadata.json",
+      "https://hearthd.iot.home.jakehillion.me/static/screensavers/landscape/joshua-tree/metadata.json",
+      "https://hearthd.iot.home.jakehillion.me/static/screensavers/landscape/oxenhope/metadata.json",
+      "https://hearthd.iot.home.jakehillion.me/static/screensavers/landscape/yosemite-lukens/metadata.json"
+    ],
+    "child": {
+      "type": "carousel",
+      "pages": [
+        {
+          "title": "Welcome",
+          "child": {
+            "type": "grid",
+            "children": [
+              {
+                "type": "light_group",
+                "title": "Lights",
+                "on_targets": [
+                  "bedroom_lamp"
+                ],
+                "lights": [
+                  {
+                    "light": { "$@": "bedroom_light" },
+                    "name": "Light",
+                    "endpoint": 1,
+                    "dimmable": true,
+                    "color": false
+                  },
+                  {
+                    "light": { "$@": "cubby_light" },
+                    "name": "Cubby",
+                    "endpoint": 1,
+                    "dimmable": true,
+                    "color": false
+                  },
+                  {
+                    "light": { "$@": "bedroom_lamp" },
+                    "name": "Lamp",
+                    "endpoint": 1,
+                    "dimmable": true,
+                    "color": false
+                  },
+                  {
+                    "light": { "$@": "bedroom_hue_bloom" },
+                    "name": "Hue",
+                    "endpoint": 1,
+                    "dimmable": true,
+                    "color": false
+                  }
+                ]
+              },
+              {
+                "type": "grid",
+                "columns": 2,
+                "children": [
+                  { "type": "environment", "name": "Bedroom", "temperature": { "$": "bedroom_environment_sensor.endpoints.1.clusters.TemperatureMeasurement.measured_value" }, "humidity": { "$": "bedroom_environment_sensor.endpoints.1.clusters.RelativeHumidityMeasurement.measured_value" } },
+                  { "type": "environment", "name": "Bathroom", "temperature": { "$": "bathroom_environment_sensor.endpoints.1.clusters.TemperatureMeasurement.measured_value" }, "humidity": { "$": "bathroom_environment_sensor.endpoints.1.clusters.RelativeHumidityMeasurement.measured_value" } },
+                  { "type": "environment", "name": "Living Room", "temperature": { "$": "living_room_table_environment_sensor.endpoints.1.clusters.TemperatureMeasurement.measured_value" }, "humidity": { "$": "living_room_table_environment_sensor.endpoints.1.clusters.RelativeHumidityMeasurement.measured_value" } },
+                  { "type": "environment", "name": "Loft", "temperature": { "$": "loft_environment_sensor.endpoints.1.clusters.TemperatureMeasurement.measured_value" }, "humidity": { "$": "loft_environment_sensor.endpoints.1.clusters.RelativeHumidityMeasurement.measured_value" } }
+                ]
+              },
+              { "type": "now_playing" },
+              {
+                "type": "weather",
+                "source": { "$": "weather_home" }
+              },
+              {
+                "type": "clock",
+                "show_seconds": false,
+                "timezone": "Europe/London"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
