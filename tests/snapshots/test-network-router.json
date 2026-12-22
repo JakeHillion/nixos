@@ -223,11 +223,6 @@
             "ip-address": "10.64.50.21"
           },
           {
-            "hostname": "theon",
-            "hw-address": "00:1e:06:49:06:1e",
-            "ip-address": "10.64.50.22"
-          },
-          {
             "hostname": "apc-ap7921",
             "hw-address": "00:c0:b7:6b:f4:34",
             "ip-address": "10.64.50.24"

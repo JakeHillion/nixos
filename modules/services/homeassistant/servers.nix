@@ -23,11 +23,6 @@ let
       ip = config.custom.dns.authoritative.ipv4.me.jakehillion.neb.cx.warlock;
       outlet = 4;
     };
-    theon_storage = {
-      name = "Theon Storage";
-      ip = config.custom.dns.authoritative.ipv4.me.jakehillion.neb.storage.theon;
-      outlet = 5;
-    };
     darkstar_skunk = {
       name = "Darkstar Skunk";
       ip = config.custom.network.devices."darkstar.skunk".net.lan.ipv4;
