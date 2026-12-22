@@ -73,13 +73,17 @@ To configure a new router:
    custom.networking.router = {
      auto = true;
      interface = "enp1s0f0";
-     wanInterface = "enp2s0";
+     wan = {
+       interface = "enp2s0";
+       uplinks.enp2s0 = { };
+     };
    };
    ```
 
 Key design decisions:
 - A router routes every network that names it as `router`
 - Each network is a VLAN on the router's `interface`, named after the network
+- The WAN is described once in `custom.networking.router.wan`: the interface traffic leaves on, and the physical uplinks it runs over, which take DHCP and are untrusted. In initrd only the uplinks marked `initrd` are brought up; the router's own networks never are
 - Gateway addresses are always the first address of each prefix (e.g., 10.0.0.1 for 10.0.0.0/24), exposed as `config.custom.network.networks.<name>.gateway`
 - DHCP is configured automatically for networks with a `pool`, with a reservation for every device registered on the network. Each needs a `subnetId` in the router's settings for it, which Kea stores leases under and so must never change
 - A network's IPv6 prefix is advertised for SLAAC, with the router at its first address. On a unique local prefix the router does not advertise itself as a default router
@@ -87,7 +91,7 @@ Key design decisions:
 - Router firewall (nftables) is configured from the per-network settings in `custom.networking.router.networks` (whether the network reaches the internet, and whether it may reach the router), with IPv6 internet access following from a global IPv6 prefix
 - Anything else the router forwards is a flow in `custom.networking.router.flows`: from one interface to another, optionally limited to a registered device and to ports, with replies allowed back. `extraForwardRules` are raw rules placed ahead of everything derived, for what a flow cannot say (such as a drop)
 
-Read `modules/networking/registry.nix` and `modules/networking/router.nix` directly when making changes — they contain the full schema with all available options (DNS servers, NTP servers, WAN MAC/IP, port forwarding with protocol/loopback/internalPort, etc.).
+Read `modules/networking/registry.nix` and `modules/networking/router.nix` directly when making changes — they contain the full schema with all available options (DNS servers, NTP servers, uplink MACs, port forwarding with protocol/loopback/internalPort, etc.).
 
 ### Switch Configuration
 

@@ -138,31 +138,40 @@ in
       description = "Traffic the router forwards between interfaces, beyond what each network's settings allow. Replies to a flow from a named interface are allowed back.";
     };
 
-    wanInterface = lib.mkOption {
-      type = lib.types.str;
-      description = "WAN interface name on the router";
-    };
+    wan = {
+      interface = lib.mkOption {
+        type = lib.types.str;
+        description = "Interface that traffic to and from the internet uses";
+      };
 
-    uplinkInterface = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = ''
-        Physical interface the WAN is carried over, when the WAN interface
-        is a tunnel. It takes DHCP and the WAN MAC address, and inbound
-        traffic on it is dropped like the WAN's.
-      '';
-    };
+      address = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Static IP address of the WAN, for NAT reflection/loopback";
+      };
 
-    wanMacAddress = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "MAC address to set on the WAN interface, or on the uplink interface if set (for ISP identification)";
-    };
+      uplinks = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            macAddress = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "MAC address to set on the uplink (for ISP identification)";
+            };
 
-    staticWanIP = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Static WAN IP address for NAT reflection/loopback (even if the WAN interface uses DHCP)";
+            initrd = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Whether the uplink is brought up in initrd";
+            };
+          };
+        });
+        description = ''
+          Physical interfaces the WAN runs over, by name: the WAN interface
+          itself, or what carries it when it is a tunnel. Each takes DHCP,
+          and inbound traffic on it is dropped like the WAN's.
+        '';
+      };
     };
 
     extraForwardRules = lib.mkOption {
@@ -236,9 +245,9 @@ in
           "oifname \"${netName}\" ct state { established, related } counter accept comment \"Established to ${netName}\""
         ]
         ++ lib.lists.optional (netCfg.routed4 != null)
-          "iifname \"${netName}\" oifname \"${cfg.wanInterface}\" ip saddr ${netCfg.routed4} counter accept comment \"${netName} to WAN\""
+          "iifname \"${netName}\" oifname \"${cfg.wan.interface}\" ip saddr ${netCfg.routed4} counter accept comment \"${netName} to WAN\""
         ++ lib.lists.optional (netCfg.routed6 != null)
-          "iifname \"${netName}\" oifname \"${cfg.wanInterface}\" ip6 saddr ${netCfg.routed6} counter accept comment \"${netName} to WAN over IPv6\""
+          "iifname \"${netName}\" oifname \"${cfg.wan.interface}\" ip6 saddr ${netCfg.routed6} counter accept comment \"${netName} to WAN over IPv6\""
         ++ [
           "iifname \"${netName}\" ct state { established, related } counter accept comment \"Established from ${netName}\""
         ];
@@ -247,12 +256,10 @@ in
       slaacNetworks = lib.lists.sort (a: b: networks.${a}.vlan < networks.${b}.vlan)
         (lib.attrsets.attrNames (lib.attrsets.filterAttrs (_: netCfg: netCfg.ipv6 != null) networks));
 
-      # Physical interface that takes DHCP and the WAN MAC
-      uplinkInterface =
-        if cfg.uplinkInterface != null then cfg.uplinkInterface else cfg.wanInterface;
+      uplinks = lib.attrsets.attrNames cfg.wan.uplinks;
 
       # Interfaces whose inbound traffic is dropped unless explicitly allowed
-      untrustedInterfaces = lib.lists.unique [ cfg.wanInterface uplinkInterface ];
+      untrustedInterfaces = lib.lists.unique ([ cfg.wan.interface ] ++ uplinks);
 
       # Each network's interface on the router is a VLAN named after it
       trustedInterfaceNames = lib.attrsets.attrNames
@@ -302,13 +309,7 @@ in
 
         # Configure network interfaces
         interfaces =
-          # WAN interface
-          {
-            "${uplinkInterface}" = {
-              useDHCP = true;
-              macAddress = cfg.wanMacAddress;
-            };
-          } //
+          lib.attrsets.genAttrs uplinks (_: { useDHCP = true; }) //
           # The router is the gateway of each network
           lib.attrsets.mapAttrs
             (_: netCfg: {
@@ -354,13 +355,13 @@ in
                 # Allow specific services from WAN (both router services and port forwarding)
                 ${lib.strings.concatStringsSep "\n    " 
                   (map (rule: 
-                    "meta nfproto ipv4 iifname \"${cfg.wanInterface}\" ${rule.protocol} dport ${toString rule.externalPort} counter accept comment \"${rule.description}\""
+                    "meta nfproto ipv4 iifname \"${cfg.wan.interface}\" ${rule.protocol} dport ${toString rule.externalPort} counter accept comment \"${rule.description}\""
                   ) cfg.portForwarding)
                 }
 
                 # ICMPv6 (NDP, PMTU) from the WAN and from public networks
                 ${lib.strings.concatStringsSep "\n    " (
-                  lib.lists.optional hasIpv6 "meta nfproto ipv6 iifname \"${cfg.wanInterface}\" meta l4proto ipv6-icmp counter accept comment \"WAN ICMPv6\""
+                  lib.lists.optional hasIpv6 "meta nfproto ipv6 iifname \"${cfg.wan.interface}\" meta l4proto ipv6-icmp counter accept comment \"WAN ICMPv6\""
                   ++ lib.attrsets.mapAttrsToList (netName: _: "meta nfproto ipv6 iifname \"${netName}\" meta l4proto ipv6-icmp counter accept comment \"${netName} ICMPv6\"")
                     (lib.attrsets.filterAttrs (_: netCfg: netCfg.routed6 != null) publicNetworks)
                 )}
@@ -384,20 +385,20 @@ in
                 meta nfproto ipv4 iifname {
                   ${lib.strings.concatStringsSep ",\n      " (map (i: "\"${i}\"") internetInterfaceNames)}
                 } oifname {
-                  "${cfg.wanInterface}"
+                  "${cfg.wan.interface}"
                 } counter accept comment "Allow trusted LAN to WAN"
 
                 # Allow established connections back to LANs
                 meta nfproto ipv4 iifname {
-                  "${cfg.wanInterface}"
+                  "${cfg.wan.interface}"
                 } oifname {
                   ${lib.strings.concatStringsSep ",\n      " (map (i: "\"${i}\"") internetInterfaceNames)}
                 } ct state { established, related } counter accept comment "Allow established back to LANs"
 
                 # The same over IPv6, for networks with a global prefix
                 ${lib.strings.concatStringsSep "\n    " (lib.lists.optionals (internet6InterfaceNames != [ ]) [
-                  ''meta nfproto ipv6 iifname { ${quote internet6InterfaceNames} } oifname "${cfg.wanInterface}" counter accept comment "Allow trusted LAN to WAN over IPv6"''
-                  ''meta nfproto ipv6 iifname "${cfg.wanInterface}" oifname { ${quote internet6InterfaceNames} } ct state { established, related } counter accept comment "Allow established back to LANs over IPv6"''
+                  ''meta nfproto ipv6 iifname { ${quote internet6InterfaceNames} } oifname "${cfg.wan.interface}" counter accept comment "Allow trusted LAN to WAN over IPv6"''
+                  ''meta nfproto ipv6 iifname "${cfg.wan.interface}" oifname { ${quote internet6InterfaceNames} } ct state { established, related } counter accept comment "Allow established back to LANs over IPv6"''
                 ])}
 
                 # Port forwarding rules. A forward to the router itself is never
@@ -426,21 +427,21 @@ in
                 # Port forwarding (skip DNAT for router services)
                 ${lib.strings.concatStringsSep "\n    " 
                   (map (rule: 
-                    "iifname ${cfg.wanInterface} ${rule.protocol} dport ${toString rule.externalPort} counter dnat to ${rule.internalIP}:${
+                    "iifname ${cfg.wan.interface} ${rule.protocol} dport ${toString rule.externalPort} counter dnat to ${rule.internalIP}:${
                       toString (if rule.internalPort != null then rule.internalPort else rule.externalPort)
                     }"
                   ) (lib.lists.filter (rule: !(isRouterService rule)) cfg.portForwarding))
                 }
                 
                 # NAT loopback/reflection for internal clients accessing WAN IP
-                ${lib.strings.optionalString (cfg.staticWanIP != null) (
+                ${lib.strings.optionalString (cfg.wan.address != null) (
                   lib.strings.concatStringsSep "\n    " 
                   (lib.lists.flatten 
                     (map (rule: 
                       if (rule.loopbackEnabled) then
                         # Clients connect from the trusted networks
                         map (iface:
-                          "iifname ${iface} ip daddr ${cfg.staticWanIP} ${rule.protocol} dport ${toString rule.externalPort} counter dnat to ${rule.internalIP}:${
+                          "iifname ${iface} ip daddr ${cfg.wan.address} ${rule.protocol} dport ${toString rule.externalPort} counter dnat to ${rule.internalIP}:${
                             toString (if rule.internalPort != null then rule.internalPort else rule.externalPort)
                           }"
                         ) trustedInterfaceNames
@@ -455,7 +456,7 @@ in
                 type nat hook postrouting priority filter; policy accept;
 
                 # Masquerade outgoing WAN traffic
-                oifname "${cfg.wanInterface}" ${lib.strings.optionalString (routed4 != [ ]) "ip saddr != { ${lib.strings.concatStringsSep ", " routed4} } "}masquerade
+                oifname "${cfg.wan.interface}" ${lib.strings.optionalString (routed4 != [ ]) "ip saddr != { ${lib.strings.concatStringsSep ", " routed4} } "}masquerade
 
               }
             }
@@ -503,33 +504,48 @@ in
           slaacNetworks;
       };
 
-      # Set the WAN MAC via a .link file so udev applies it the moment the
+      # Set an uplink's MAC via a .link file so udev applies it the moment the
       # interface appears (in initrd too, since stage 2 .link files are bundled
       # into systemd stage 1's initramfs). Needed for tang/clevis unlock against
       # an upstream that expects a stable MAC.
-      systemd.network.links."10-${uplinkInterface}" = lib.mkIf (config.custom.tang.enable && cfg.wanMacAddress != null) {
-        matchConfig.OriginalName = uplinkInterface;
-        linkConfig.MACAddress = cfg.wanMacAddress;
-      };
+      systemd.network.links = lib.attrsets.mapAttrs'
+        (uplink: uplinkCfg: lib.attrsets.nameValuePair "10-${uplink}" {
+          matchConfig.OriginalName = uplink;
+          linkConfig.MACAddress = uplinkCfg.macAddress;
+        })
+        (lib.attrsets.filterAttrs (_: uplinkCfg: uplinkCfg.macAddress != null) cfg.wan.uplinks);
+
+      # The router's own networks are not needed to reach tang, so initrd
+      # only brings up the uplinks marked for it.
+      boot.initrd.systemd.network =
+        let
+          disable = names: lib.attrsets.genAttrs (map (name: "40-${name}") names) (_: { enable = false; });
+        in
+        {
+          netdevs = disable (lib.attrsets.attrNames networks);
+          networks = disable (lib.attrsets.attrNames networks ++ [ cfg.interface ]
+            ++ lib.attrsets.attrNames (lib.attrsets.filterAttrs (_: uplinkCfg: !uplinkCfg.initrd) cfg.wan.uplinks));
+        };
 
       # The router resolves through its configured nameservers. Ignoring the
-      # lease's DNS servers also stops networkd pinning host routes to them via
-      # the uplink.
-      systemd.network.networks = lib.mkIf config.networking.useNetworkd ({
-        "40-${uplinkInterface}".dhcpV4Config.UseDNS = false;
-      } //
-      # The VLANs' parent carries no addresses and never leaves the configuring
-      # state, which holds network-online.target until wait-online times out.
-      {
-        "40-${cfg.interface}".linkConfig.RequiredForOnline = "no";
-      } //
-      # A routed public prefix is on-link on its network
-      lib.attrsets.mapAttrs'
-        (netName: netCfg: lib.attrsets.nameValuePair "40-${netName}" {
-          routes = map (prefix: { Destination = prefix; })
-            (lib.lists.filter (prefix: prefix != null) [ netCfg.routed4 netCfg.routed6 ]);
-        })
-        publicNetworks);
+      # leases' DNS servers also stops networkd pinning host routes to them via
+      # the uplinks.
+      systemd.network.networks = lib.mkIf config.networking.useNetworkd (
+        lib.attrsets.listToAttrs (map (uplink: lib.attrsets.nameValuePair "40-${uplink}" { dhcpV4Config.UseDNS = false; }) uplinks)
+        //
+        # The VLANs' parent carries no addresses and never leaves the configuring
+        # state, which holds network-online.target until wait-online times out.
+        {
+          "40-${cfg.interface}".linkConfig.RequiredForOnline = "no";
+        } //
+        # A routed public prefix is on-link on its network
+        lib.attrsets.mapAttrs'
+          (netName: netCfg: lib.attrsets.nameValuePair "40-${netName}" {
+            routes = map (prefix: { Destination = prefix; })
+              (lib.lists.filter (prefix: prefix != null) [ netCfg.routed4 netCfg.routed6 ]);
+          })
+          publicNetworks
+      );
 
       custom.impermanence.extraDirs = lib.mkIf (config.custom.impermanence.enable && dhcpNetworks != { }) [
         "/var/lib/private/kea"

@@ -1,7 +1,7 @@
 { config, pkgs, lib, ... }:
 
 let
-  wan = config.custom.networking.router.wanInterface;
+  wan = config.custom.networking.router.wan.interface;
 
   inherit (config.custom.network) networks devices;
 in
@@ -37,26 +37,7 @@ in
 
     environment.systemPackages = [ pkgs.dig ];
 
-    # Only G.Network on enp2s0 is needed to reach tang in initrd.
-    boot.initrd.systemd.network =
-      let
-        vlans = [ "40-cameras" "40-cellular" "40-dmz" "40-iot" "40-lan" "40-openclaw" ];
-        disable = names: lib.attrsets.genAttrs names (_: { enable = false; });
-      in
-      {
-        netdevs = disable vlans;
-        networks = disable (vlans ++ [ "40-enp1s0f0" "40-enp3s0" ]);
-      };
-
-    networking.interfaces.enp2s0.useDHCP = true;
-    systemd.network.links."10-enp2s0" = {
-      matchConfig.OriginalName = "enp2s0";
-      linkConfig.MACAddress = "b4:fb:e4:b0:90:3c";
-    };
-    systemd.network.networks."40-enp2s0" = {
-      linkConfig.RequiredForOnline = "no";
-      dhcpV4Config.UseDNS = false;
-    };
+    systemd.network.networks."40-enp2s0".linkConfig.RequiredForOnline = "no";
     systemd.network.networks."40-enp3s0".dhcpV4Config.RouteMetric = 8192;
 
     ## Route the home networks
@@ -64,9 +45,19 @@ in
       auto = true;
       interface = "enp1s0f0";
 
-      wanInterface = "olilo";
-      uplinkInterface = "enp3s0";
-      staticWanIP = "51.241.193.85";
+      ## The WAN is the Olilo tunnel. Only G.Network on enp2s0 is needed to
+      ## reach tang in initrd.
+      wan = {
+        interface = "olilo";
+        address = "51.241.193.85";
+        uplinks = {
+          enp2s0 = {
+            macAddress = "b4:fb:e4:b0:90:3c";
+            initrd = true;
+          };
+          enp3s0 = { };
+        };
+      };
 
       networks = {
         lan = {
@@ -183,7 +174,7 @@ in
       '';
       extraInputRules = ''
         # Olilo: DHCPv6-PD replies
-        meta nfproto ipv6 iifname "olilo" udp sport 547 udp dport 546 counter accept comment "Olilo DHCPv6 client"
+        meta nfproto ipv6 iifname "${wan}" udp sport 547 udp dport 546 counter accept comment "Olilo DHCPv6 client"
       '';
     };
 
@@ -196,7 +187,7 @@ in
       server = "l2tp.olilo.co.uk";
       username = "jake.hillion@olilo.l2tp";
       passwordFile = config.age.secrets."olilo-l2tp-password".path;
-      ifname = "olilo";
+      ifname = wan;
       ipv4.enable = true;
       underlay = {
         primaryInterface = "enp2s0";
@@ -233,14 +224,18 @@ in
       content = ''
         chain forward {
           type filter hook forward priority mangle; policy accept;
-          oifname "olilo" tcp flags syn tcp option maxseg size set rt mtu comment "Clamp MSS to tunnel MTU"
-          iifname "olilo" tcp flags syn tcp option maxseg size set rt mtu comment "Clamp MSS to tunnel MTU"
+          oifname "${wan}" tcp flags syn tcp option maxseg size set rt mtu comment "Clamp MSS to tunnel MTU"
+          iifname "${wan}" tcp flags syn tcp option maxseg size set rt mtu comment "Clamp MSS to tunnel MTU"
         }
       '';
     };
 
     ## Cellular VLAN on SFP+ port: the tunnel's backup underlay. The high
     ## metric default only carries cyclone's own traffic when nothing else can.
+    boot.initrd.systemd.network = {
+      netdevs."40-cellular".enable = false;
+      networks."40-cellular".enable = false;
+    };
     networking.vlans.cellular = {
       id = networks.cellular.vlan;
       interface = "enp1s0f0";
@@ -297,7 +292,7 @@ in
 
     ## Knot DNS - public listen address
     services.knot.settings.server.listen = [
-      "${config.custom.networking.router.staticWanIP}@53"
+      "${config.custom.networking.router.wan.address}@53"
     ];
 
     ## Unbound: forwarding resolver for LAN clients. Forwards everything to
