@@ -33,12 +33,6 @@ in
             description = "DNS servers for this network";
           };
 
-          ntpServers = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-            description = "NTP servers for this network";
-          };
-
           internetAccess = lib.mkOption {
             type = lib.types.bool;
             default = true;
@@ -346,6 +340,11 @@ in
                   ${lib.strings.concatStringsSep ",\n      " (map (i: "\"${i}\"") (["lo"] ++ trustedInterfaceNames ++ ["neb.ogygia"]))}
                 } counter accept
 
+                # Every network can reach the router's NTP server
+                iifname {
+                  ${lib.strings.concatStringsSep ",\n      " (map (i: "\"${i}\"") (lib.attrsets.attrNames networks))}
+                } udp dport 123 counter accept comment "NTP"
+
                 # Allow ICMP from anywhere
                 ip protocol icmp counter accept comment "accept all ICMP types"
 
@@ -551,6 +550,15 @@ in
         "/var/lib/private/kea"
       ];
 
+      # Serve time to every network. The host sets the upstream servers.
+      services.chrony = {
+        enable = true;
+        extraConfig = lib.strings.concatMapStringsSep "\n" (prefix: "allow ${prefix}")
+          (lib.lists.filter (prefix: prefix != null) (lib.lists.concatMap
+            (netCfg: [ netCfg.ipv4 netCfg.ipv6 netCfg.routed4 netCfg.routed6 ])
+            (lib.attrsets.attrValues networks)));
+      };
+
       # Configure DHCP server for networks that have it enabled
       services.kea.dhcp4 = lib.mkIf (dhcpNetworks != { }) {
         enable = true;
@@ -626,10 +634,11 @@ in
                     data = lib.strings.concatStringsSep ", "
                       (if netCfg.dnsServers != [ ] then netCfg.dnsServers else [ "1.1.1.1" "8.8.8.8" ]);
                   }
-                ] ++ (lib.lists.optional (netCfg.ntpServers != [ ]) {
-                  name = "ntp-servers";
-                  data = lib.strings.concatStringsSep ", " netCfg.ntpServers;
-                });
+                  {
+                    name = "ntp-servers";
+                    data = netCfg.gateway;
+                  }
+                ];
 
                 reservations = reservations name;
               })
