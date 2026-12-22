@@ -153,40 +153,37 @@ in
         }
       ];
 
-      extraForwardRules = ''
-        # WireGuard VPN forwarding rules
-        iifname "wg0" oifname "${wan}" accept comment "WireGuard to WAN"
-        iifname "${wan}" oifname "wg0" ct state related,established accept comment "WAN to WireGuard established"
+      flows = [
+        {
+          description = "WireGuard to WAN";
+          from = "wg0";
+          to = wan;
+        }
+        {
+          description = "LAN to fanboy Nebula";
+          from = "lan";
+          to = "openclaw";
+          host = "fanboy.cx";
+          udp = [ 4242 ];
+        }
+        {
+          description = "Mail";
+          to = "dmz";
+          host = "mx";
+          tcp = [ 25 80 465 587 993 ];
+        }
+      ];
 
-        # Allow LAN to reach fanboy Nebula port
-        iifname "lan" oifname "openclaw" ip daddr ${devices."fanboy.cx".net.openclaw.ipv4} udp dport 4242 counter accept comment "LAN to fanboy Nebula"
-        iifname "openclaw" oifname "lan" ct state { established, related } counter accept comment "Established back from openclaw"
+      extraForwardRules = ''
+        # Outbound mail goes through the relay, so direct SMTP from the DMZ is never legitimate
+        iifname "dmz" oifname "${wan}" tcp dport 25 counter drop comment "Direct SMTP from DMZ"
 
         iifname "lan" oifname "iot" ip saddr ${devices."maverick.cx".net.lan.ipv4} ip daddr ${devices."3dprinter".net.iot.ipv4} counter accept comment "Maverick to 3D printer"
         iifname "iot" oifname "lan" ip saddr ${devices."3dprinter".net.iot.ipv4} ip daddr ${devices."maverick.cx".net.lan.ipv4} ct state { established, related } counter accept comment "3D printer to Maverick established"
-
-        # Olilo IPv6: LAN only, stateful
-        meta nfproto ipv6 iifname "lan" oifname "olilo" counter accept comment "LAN to Olilo IPv6"
-        meta nfproto ipv6 iifname "olilo" oifname "lan" ct state { established, related } counter accept comment "Olilo IPv6 to LAN established"
-
-        # DMZ: only listed services in, and out to Olilo only from public addresses
-        oifname "dmz" ip daddr ${devices.mx.net.dmz.ipv4} tcp dport { 25, 80, 465, 587, 993 } counter accept comment "Mail"
-        oifname "dmz" ip6 daddr ${devices.mx.net.dmz.ipv6} tcp dport { 25, 80, 465, 587, 993 } counter accept comment "Mail IPv6"
-        oifname "dmz" meta l4proto { icmp, ipv6-icmp } counter accept comment "ICMP to DMZ"
-        oifname "dmz" ct state { established, related } counter accept comment "Established to DMZ"
-        # Outbound mail goes through the relay, so direct SMTP from the DMZ is never legitimate
-        iifname "dmz" oifname "${wan}" tcp dport 25 counter drop comment "Direct SMTP from DMZ"
-        iifname "dmz" oifname "${wan}" ip saddr ${networks.dmz.routed4} counter accept comment "DMZ to Olilo"
-        iifname "dmz" oifname "${wan}" ip6 saddr ${networks.dmz.routed6} counter accept comment "DMZ IPv6 to Olilo"
-        iifname "dmz" ct state { established, related } counter accept comment "Established from DMZ"
       '';
       extraInputRules = ''
-        # Olilo: ICMPv6 (NDP, PMTU) and DHCPv6-PD replies
-        meta nfproto ipv6 iifname "olilo" meta l4proto ipv6-icmp counter accept comment "Olilo ICMPv6"
+        # Olilo: DHCPv6-PD replies
         meta nfproto ipv6 iifname "olilo" udp sport 547 udp dport 546 counter accept comment "Olilo DHCPv6 client"
-
-        # DMZ: NDP to the router's link-local gateway
-        meta nfproto ipv6 iifname "dmz" meta l4proto ipv6-icmp counter accept comment "DMZ ICMPv6"
       '';
       extraNatRules = ''
         # WireGuard NAT masquerading

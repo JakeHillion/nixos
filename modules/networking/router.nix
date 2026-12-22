@@ -96,6 +96,48 @@ in
       description = "Port forwarding rules";
     };
 
+    flows = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          description = lib.mkOption {
+            type = lib.types.str;
+            description = "Description of the flow";
+          };
+
+          from = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Interface the traffic arrives on, or null for any. A network's interface is named after the network.";
+          };
+
+          to = lib.mkOption {
+            type = lib.types.str;
+            description = "Interface the traffic leaves on";
+          };
+
+          host = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Registered device on the destination network that the flow is limited to";
+          };
+
+          tcp = lib.mkOption {
+            type = lib.types.listOf lib.types.port;
+            default = [ ];
+            description = "TCP ports the flow is limited to";
+          };
+
+          udp = lib.mkOption {
+            type = lib.types.listOf lib.types.port;
+            default = [ ];
+            description = "UDP ports the flow is limited to";
+          };
+        };
+      });
+      default = [ ];
+      description = "Traffic the router forwards between interfaces, beyond what each network's settings allow. Replies to a flow from a named interface are allowed back.";
+    };
+
     wanInterface = lib.mkOption {
       type = lib.types.str;
       description = "WAN interface name on the router";
@@ -126,7 +168,7 @@ in
     extraForwardRules = lib.mkOption {
       type = lib.types.lines;
       default = "";
-      description = "Extra nftables rules to add to the forward chain";
+      description = "Extra nftables rules at the start of the forward chain, ahead of every rule the router derives";
     };
 
     extraInputRules = lib.mkOption {
@@ -158,6 +200,54 @@ in
       # use their public addresses directly
       publicNetworks = lib.attrsets.filterAttrs (_: netCfg: netCfg.routed4 != null || netCfg.routed6 != null) networks;
       routed4 = lib.lists.filter (prefix: prefix != null) (lib.attrsets.mapAttrsToList (_: netCfg: netCfg.routed4) networks);
+
+      # A unique local prefix reaches nothing beyond the router
+      isGlobal = prefix: !(lib.strings.hasPrefix "fd" prefix);
+
+      # Networks whose hosts reach the internet over IPv6
+      internet6InterfaceNames = lib.attrsets.attrNames (lib.attrsets.filterAttrs
+        (_: netCfg: netCfg.internetAccess && netCfg.ipv6 != null && isGlobal netCfg.ipv6)
+        networks);
+
+      # Whether any routed network has IPv6
+      hasIpv6 = lib.lists.any (netCfg: netCfg.gateway6 != null) (lib.attrsets.attrValues networks);
+
+      quote = lib.strings.concatMapStringsSep ", " (i: "\"${i}\"");
+
+      flowRules = flow:
+        let
+          interfaces = lib.strings.optionalString (flow.from != null) "iifname \"${flow.from}\" " + "oifname \"${flow.to}\"";
+          host = registry.devices.${flow.host}.net.${flow.to};
+          addresses =
+            if flow.host == null then [ "" ]
+            else lib.lists.optional (host.ipv4 != null) " ip daddr ${host.ipv4}"
+              ++ lib.lists.optional (host.ipv6 != null) " ip6 daddr ${host.ipv6}";
+          ports = protocol: list: " ${protocol} dport { ${lib.strings.concatMapStringsSep ", " toString list} }";
+          services =
+            if flow.tcp == [ ] && flow.udp == [ ] then [ "" ]
+            else lib.lists.optional (flow.tcp != [ ]) (ports "tcp" flow.tcp)
+              ++ lib.lists.optional (flow.udp != [ ]) (ports "udp" flow.udp);
+        in
+        lib.lists.concatMap
+          (address: map (service: "${interfaces}${address}${service} counter accept comment \"${flow.description}\"") services)
+          addresses
+        ++ lib.lists.optional (flow.from != null)
+          "iifname \"${flow.to}\" oifname \"${flow.from}\" ct state { established, related } counter accept comment \"${flow.description} replies\"";
+
+      # Hosts on a public network are reachable for ICMP and for replies, and
+      # reach the WAN only from their public addresses
+      publicRules = netName: netCfg:
+        [
+          "oifname \"${netName}\" meta l4proto { icmp, ipv6-icmp } counter accept comment \"ICMP to ${netName}\""
+          "oifname \"${netName}\" ct state { established, related } counter accept comment \"Established to ${netName}\""
+        ]
+        ++ lib.lists.optional (netCfg.routed4 != null)
+          "iifname \"${netName}\" oifname \"${cfg.wanInterface}\" ip saddr ${netCfg.routed4} counter accept comment \"${netName} to WAN\""
+        ++ lib.lists.optional (netCfg.routed6 != null)
+          "iifname \"${netName}\" oifname \"${cfg.wanInterface}\" ip6 saddr ${netCfg.routed6} counter accept comment \"${netName} to WAN over IPv6\""
+        ++ [
+          "iifname \"${netName}\" ct state { established, related } counter accept comment \"Established from ${netName}\""
+        ];
 
       # Networks with an IPv6 prefix, in VLAN order
       slaacNetworks = lib.lists.sort (a: b: networks.${a}.vlan < networks.${b}.vlan)
@@ -282,6 +372,13 @@ in
                   )
                 }
 
+                # ICMPv6 (NDP, PMTU) from the WAN and from public networks
+                ${lib.strings.concatStringsSep "\n    " (
+                  lib.lists.optional hasIpv6 "meta nfproto ipv6 iifname \"${cfg.wanInterface}\" meta l4proto ipv6-icmp counter accept comment \"WAN ICMPv6\""
+                  ++ lib.attrsets.mapAttrsToList (netName: _: "meta nfproto ipv6 iifname \"${netName}\" meta l4proto ipv6-icmp counter accept comment \"${netName} ICMPv6\"")
+                    (lib.attrsets.filterAttrs (_: netCfg: netCfg.routed6 != null) publicNetworks)
+                )}
+
                 # Extra input rules
                 ${cfg.extraInputRules}
 
@@ -293,6 +390,9 @@ in
 
               chain forward {
                 type filter hook forward priority filter; policy drop;
+
+                # Extra forward rules
+                ${cfg.extraForwardRules}
 
                 # Allow trusted LAN to WAN (internet access)
                 meta nfproto ipv4 iifname {
@@ -308,6 +408,12 @@ in
                   ${lib.strings.concatStringsSep ",\n      " (map (i: "\"${i}\"") internetInterfaceNames)}
                 } ct state { established, related } counter accept comment "Allow established back to LANs"
 
+                # The same over IPv6, for networks with a global prefix
+                ${lib.strings.concatStringsSep "\n    " (lib.lists.optionals (internet6InterfaceNames != [ ]) [
+                  ''meta nfproto ipv6 iifname { ${quote internet6InterfaceNames} } oifname "${cfg.wanInterface}" counter accept comment "Allow trusted LAN to WAN over IPv6"''
+                  ''meta nfproto ipv6 iifname "${cfg.wanInterface}" oifname { ${quote internet6InterfaceNames} } ct state { established, related } counter accept comment "Allow established back to LANs over IPv6"''
+                ])}
+
                 # Port forwarding rules from all networks
                 ${lib.strings.concatStringsSep "\n    " 
                   (map (rule: 
@@ -318,8 +424,11 @@ in
                   ) cfg.portForwarding)
                 }
 
-                # Extra forward rules
-                ${cfg.extraForwardRules}
+                # Flows between interfaces
+                ${lib.strings.concatStringsSep "\n    " (lib.lists.concatMap flowRules cfg.flows)}
+
+                # Public networks
+                ${lib.strings.concatStringsSep "\n    " (lib.lists.flatten (lib.attrsets.mapAttrsToList publicRules publicNetworks))}
               }
             }
 
@@ -386,7 +495,7 @@ in
       # Configure kernel IP forwarding for routing
       boot.kernel.sysctl = {
         "net.ipv4.conf.all.forwarding" = true;
-        "net.ipv6.conf.all.forwarding" = lib.mkIf (slaacNetworks != [ ]) true;
+        "net.ipv6.conf.all.forwarding" = lib.mkIf hasIpv6 true;
       };
 
       # Advertise each IPv6 prefix for SLAAC. A unique local prefix reaches
@@ -398,7 +507,7 @@ in
             interface ${netName} {
               AdvSendAdvert on;
               AdvManagedFlag off;
-              AdvOtherConfigFlag off;${lib.strings.optionalString (lib.strings.hasPrefix "fd" networks.${netName}.ipv6) "\n  AdvDefaultLifetime 0;"}
+              AdvOtherConfigFlag off;${lib.strings.optionalString (!(isGlobal networks.${netName}.ipv6)) "\n  AdvDefaultLifetime 0;"}
               prefix ${networks.${netName}.ipv6} {
                 AdvOnLink on;
                 AdvAutonomous on;

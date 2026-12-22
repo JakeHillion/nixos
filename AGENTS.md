@@ -84,7 +84,8 @@ Key design decisions:
 - DHCP is configured automatically for networks with a `pool`, with a reservation for every device registered on the network. Each needs a `subnetId` in the router's settings for it, which Kea stores leases under and so must never change
 - A network's IPv6 prefix is advertised for SLAAC, with the router at its first address. On a unique local prefix the router does not advertise itself as a default router
 - A network can carry public prefixes the ISP routes to the router (`routed4`, `routed6`). They are on-link on the network, leave the WAN without masquerading, and are dropped as source addresses anywhere else. Hosts use the network's gateway, which for IPv6 is the fixed link-local address `fe80::1`
-- Router firewall (nftables) is configured from the per-network settings in `custom.networking.router.networks`
+- Router firewall (nftables) is configured from the per-network settings in `custom.networking.router.networks` (whether the network reaches the internet, and whether it may reach the router), with IPv6 internet access following from a global IPv6 prefix
+- Anything else the router forwards is a flow in `custom.networking.router.flows`: from one interface to another, optionally limited to a registered device and to ports, with replies allowed back. `extraForwardRules` are raw rules placed ahead of everything derived, for what a flow cannot say (such as a drop)
 
 Read `modules/networking/registry.nix` and `modules/networking/router.nix` directly when making changes — they contain the full schema with all available options (DNS servers, NTP servers, WAN MAC/IP, port forwarding with protocol/loopback/internalPort, etc.).
 
