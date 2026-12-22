@@ -63,12 +63,8 @@ in
         lan = {
           subnetId = 4;
           dnsServers = [ networks.lan.gateway ];
-          ntpServers = [ networks.lan.gateway ];
         };
-        iot = {
-          subnetId = 3;
-          ntpServers = [ networks.iot.gateway ];
-        };
+        iot.subnetId = 3;
         cameras = {
           subnetId = 1;
           internetAccess = false; # Cameras don't need internet access
@@ -271,21 +267,11 @@ in
     ## Run a persistent iperf3 server
     services.iperf3.enable = true;
 
-    ## NTP server
-    services.chrony = {
-      enable = true;
-      servers = [
-        devices.fc-ntp-mini.net.iot.ipv4
-        "pool.ntp.org"
-      ];
-      extraConfig = ''
-        # Allow clients from local networks
-        allow ${networks.lan.ipv4}
-        allow ${networks.iot.ipv4}
-        allow ${networks.cameras.ipv4}
-        allow ${networks.openclaw.ipv4}
-      '';
-    };
+    ## Upstream time for the router's NTP server
+    services.chrony.servers = [
+      devices.fc-ntp-mini.net.iot.ipv4
+      "pool.ntp.org"
+    ];
 
     # Disable systemd-timesyncd since we're using chrony
     services.timesyncd.enable = false;
