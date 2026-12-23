@@ -99,7 +99,6 @@ let
       {
         id = "qwen/qwen4-35b-a3b";
         contextWindow = 1048576;
-        maxTokens = 32768;
         reasoning = true;
         input = [ "text" "image" ];
         compat = { thinkingFormat = "qwen-chat-template"; };
