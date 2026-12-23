@@ -743,11 +743,11 @@
         "treefmt-nix": "treefmt-nix_4"
       },
       "locked": {
-        "lastModified": 1797868708,
-        "narHash": "sha256-v7K6UAaozg0DTPjUY1t49zpKwSnPDLm/u3m3f2uZn2g=",
+        "lastModified": 1797983126,
+        "narHash": "sha256-SUxqiVmA4UaDRU9HD5VKQD8ASsax+s46W65AeQ/y+P8=",
         "owner": "JakeHillion",
         "repo": "hearthd",
-        "rev": "fcdbd6b1d0a1195084948c402c0db95b04992d2b",
+        "rev": "cca9117571c756bc483383a5bc6e99d5d163b8dc",
         "type": "github"
       },
       "original": {

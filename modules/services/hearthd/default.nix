@@ -18,17 +18,12 @@ let
     in
     if builtins.isList authDns then builtins.head authDns else authDns;
 
-  # One kiosk per template in ./portals, named after its file: bedroom.json is
-  # the kiosk that polls /extra/portals/bedroom/state. Dropping a template in is
-  # the whole act of adding a kiosk. Every kiosk is served the same state;
-  # `template` is the only thing that distinguishes them.
-  kiosks =
-    let
-      dir = ./portals;
-    in
+  # One kiosk per template in `dir`, named after its file: bedroom.json is the
+  # kiosk `bedroom`. Dropping a template in is the whole act of adding a kiosk.
+  kiosksIn = dir:
     lib.mapAttrs'
       (file: _: lib.nameValuePair (lib.removeSuffix ".json" file) {
-        template = dir + "/${file}";
+        template = "${dir + "/${file}"}";
       })
       (lib.filterAttrs (file: type: type == "regular" && lib.hasSuffix ".json" file)
         (builtins.readDir dir));
@@ -39,7 +34,7 @@ let
   portalsPort = 8566;
 
   kioskTemplateArgs = lib.concatStringsSep " "
-    (lib.mapAttrsToList (name: k: "--template ${name}=${k.template}") kiosks);
+    (lib.mapAttrsToList (name: k: "--template ${name}=${k.template}") (kiosksIn ./portals));
 
   # The screen shapes the kiosks come in. Every wallpaper is rendered once per
   # class, and each class's set is served under its own prefix, so a kiosk only
@@ -269,6 +264,8 @@ in
           port = 8565;
         };
 
+        kiosks = kiosksIn ./kiosks;
+
         voice.transcriber = config.custom.sidecars.faster-whisper.endpoint;
 
         integrations.mqtt = {
@@ -280,6 +277,10 @@ in
         };
 
         integrations.metno = {
+          locations = [ "home" ];
+        };
+
+        integrations.sun = {
           locations = [ "home" ];
         };
 
