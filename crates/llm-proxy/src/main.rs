@@ -44,14 +44,6 @@ async fn main() -> Result<()> {
             axum::routing::post(proxy::batch_responses),
         )
         .route(
-            "/v1/immediate/decisions",
-            axum::routing::post(proxy::immediate_decisions),
-        )
-        .route(
-            "/v1/batch/{slack_ms}/decisions",
-            axum::routing::post(proxy::batch_decisions),
-        )
-        .route(
             "/v1/immediate/models",
             axum::routing::get(proxy::list_models),
         )
