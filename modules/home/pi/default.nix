@@ -73,6 +73,7 @@ let
       "qwen/qwen4-35b-a3b"
       "z-ai/glm-5.3"
       "z-ai/glm-5.3-flash"
+      "mistral/mistral-5-nano"
     ];
   };
   piModels.providers.llm-proxy = {
@@ -138,6 +139,13 @@ let
           xhigh = "xhigh";
           max = "max";
         };
+      }
+      {
+        id = "mistral/mistral-5-nano";
+        contextWindow = 1048576;
+        maxTokens = 262144;
+        reasoning = true;
+        input = [ "text" "image" ];
       }
     ];
   };
