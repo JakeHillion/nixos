@@ -35,6 +35,16 @@ async fn main() -> Result<()> {
             "/v1/batch/{slack_ms}/chat/completions",
             axum::routing::post(proxy::batch_chat_completions),
         )
+        // For clients that append `v1/chat/completions` to their base URL
+        // themselves, such as Mistral's.
+        .route(
+            "/immediate/v1/chat/completions",
+            axum::routing::post(proxy::immediate_chat_completions),
+        )
+        .route(
+            "/batch/{slack_ms}/v1/chat/completions",
+            axum::routing::post(proxy::batch_chat_completions),
+        )
         .route(
             "/v1/immediate/responses",
             axum::routing::post(proxy::immediate_responses),
