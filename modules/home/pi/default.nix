@@ -77,7 +77,7 @@ let
     ];
   };
   piModels.providers.llm-proxy = {
-    baseUrl = "http://127.0.0.1:9100/v1/batch/30000";
+    baseUrl = "http://127.0.0.1:9100/batch/30000/v1";
     api = "openai-completions";
     apiKey = "unused";
     models = [
@@ -142,10 +142,22 @@ let
       }
       {
         id = "mistral/mistral-5-nano";
+        api = "mistral-conversations";
+        baseUrl = "http://127.0.0.1:9100/batch/30000";
         contextWindow = 1048576;
         maxTokens = 262144;
         reasoning = true;
         input = [ "text" "image" ];
+        # Mistral only accepts low, high and max, and can't disable thinking.
+        thinkingLevelMap = {
+          off = null;
+          minimal = null;
+          low = "low";
+          medium = null;
+          high = "high";
+          xhigh = null;
+          max = "max";
+        };
       }
     ];
   };
