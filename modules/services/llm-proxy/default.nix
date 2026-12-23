@@ -168,6 +168,14 @@ in
           "openai/gpt-6-luna" = "gpt-6-luna";
         };
       };
+      mistral = lib.mkDefault {
+        url = "https://api.mistral.ai/v1";
+        apiKeyCredential = "mistral";
+        apiKeyFile = config.age.secrets."llm-proxy/mistral-api-key".path;
+        models = {
+          "mistral/mistral-5-nano" = "mistral-5-nano";
+        };
+      };
     };
 
     age.secrets."llm-proxy/featherless-api-key" = {
@@ -178,6 +186,9 @@ in
     };
     age.secrets."llm-proxy/openai-api-key" = {
       rekeyFile = ./openai.age;
+    };
+    age.secrets."llm-proxy/mistral-api-key" = {
+      rekeyFile = ./mistral.age;
     };
 
     systemd.services.llm-proxy = {
