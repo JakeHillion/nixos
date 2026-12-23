@@ -15,12 +15,13 @@ use tracing::{info, warn};
 use crate::config::{self, Config, ForwardHeaders, ResolvedProvider};
 use crate::scheduler::{Scheduler, Tier, TimedResponse};
 
-/// Upstream API surface a request targets. Both carry a top-level `model`
+/// Upstream API surface a request targets. All carry a top-level `model`
 /// field, so the proxy handles them identically apart from the upstream path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
     ChatCompletions,
     Responses,
+    Decisions,
 }
 
 impl Endpoint {
@@ -28,6 +29,7 @@ impl Endpoint {
         match self {
             Endpoint::ChatCompletions => "chat/completions",
             Endpoint::Responses => "responses",
+            Endpoint::Decisions => "decisions",
         }
     }
 }
@@ -137,6 +139,36 @@ pub async fn batch_responses(
     .await
 }
 
+pub async fn immediate_decisions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    handle(state, Endpoint::Decisions, Tier::Immediate, headers, body).await
+}
+
+pub async fn batch_decisions(
+    State(state): State<Arc<AppState>>,
+    Path(slack_ms): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let slack_ms: i64 = match slack_ms.parse() {
+        Ok(n) => n,
+        Err(_) => {
+            return error_response(StatusCode::BAD_REQUEST, "slack_ms must be a signed integer");
+        }
+    };
+    handle(
+        state,
+        Endpoint::Decisions,
+        Tier::Batch { slack_ms },
+        headers,
+        body,
+    )
+    .await
+}
+
 pub async fn list_models(State(state): State<Arc<AppState>>) -> Response {
     let started = Instant::now();
     let mut data: Vec<serde_json::Value> = state
@@ -234,6 +266,16 @@ async fn handle_inner(
             error_response(
                 StatusCode::BAD_REQUEST,
                 &format!("model {logical_model:?} does not support the responses endpoint"),
+            ),
+            ctx,
+        );
+    }
+
+    if endpoint == Endpoint::Decisions && !provider.decisions.contains(&logical_model) {
+        return (
+            error_response(
+                StatusCode::BAD_REQUEST,
+                &format!("model {logical_model:?} does not support the decisions endpoint"),
             ),
             ctx,
         );
