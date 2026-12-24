@@ -20,6 +20,7 @@ let
         models = p.models;
         forward_headers = p.forwardHeaders;
         responses = p.responses;
+        decisions = p.decisions;
       })
       cfg.providers;
   };
@@ -114,6 +115,15 @@ in
               routes for this provider's models are rejected.
             '';
           };
+          decisions = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = ''
+              Logical models that support the /decisions endpoint. Requests to
+              the /v1/immediate/decisions and /v1/batch/*/decisions routes for
+              any other model are rejected.
+            '';
+          };
         };
       });
     };
@@ -150,6 +160,7 @@ in
         apiKeyCredential = "openai";
         apiKeyFile = config.age.secrets."llm-proxy/openai-api-key".path;
         responses = true;
+        decisions = [ "openai/gpt-6-luna" ];
         models = {
           "openai/gpt-6-sol" = "gpt-6-sol";
           "openai/gpt-6.1-sol" = "gpt-6.1-sol";

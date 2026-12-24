@@ -67,6 +67,10 @@ pub struct ProviderConfig {
     /// responses routes are rejected for providers without it.
     #[serde(default)]
     pub responses: bool,
+    /// Logical models that support the `/decisions` endpoint. Requests to the
+    /// decisions routes are rejected for every other model.
+    #[serde(default)]
+    pub decisions: Vec<String>,
 }
 
 /// Which client request headers to forward upstream. Proxy-owned headers
@@ -106,6 +110,7 @@ pub struct ResolvedProvider {
     pub models: HashMap<String, String>,
     pub forward_headers: ForwardHeaders,
     pub responses: bool,
+    pub decisions: Vec<String>,
 }
 
 pub fn load(path: &str) -> Result<Config> {
@@ -133,6 +138,7 @@ pub fn resolve_provider(cfg: &ProviderConfig) -> Result<ResolvedProvider> {
         models: cfg.models.clone(),
         forward_headers: cfg.forward_headers.clone(),
         responses: cfg.responses,
+        decisions: cfg.decisions.clone(),
     })
 }
 
