@@ -23,16 +23,16 @@ let
       path = "${piWebAccess}/lib/node_modules/pi-web-access";
     }
   ];
-  # ~/.pi/web-search.json for the pi-web-access extension. The Kagi API key is
-  # not stored here nor injected into any shell: pi-web-access resolves it lazily
-  # from the decrypted agenix secret via its "!command" credential source (an
-  # absolute-path `cat` of the agenix secret), so the key exists only inside the
-  # agenix-encrypted secret.
+  # ~/.pi/web-search.json for the pi-web-access extension. The Tavily API key
+  # is not stored here nor injected into any shell: pi-web-access resolves it
+  # lazily from the decrypted agenix secret via its "!command" credential
+  # source (an absolute-path `cat` of the agenix secret), so the key exists
+  # only inside the agenix-encrypted secret.
   piWebSearch = {
-    provider = "kagi";
-    kagiApiKey = "!${pkgs.coreutils}/bin/cat ${config.age.secrets."pi/kagi-api-key".path}";
+    tavilyApiKey = "!${pkgs.coreutils}/bin/cat ${config.age.secrets."pi/tavily-api-key".path}";
+    provider = "tavily";
     fetchRouting = {
-      providers = [ "kagi" ];
+      providers = [ "http" "jina" ];
       allowRemoteHostedProviders = true;
     };
     webSearch.enabled = true;
@@ -48,7 +48,7 @@ let
       search = { enabled = false; };
       "google-account" = { enabled = false; };
     };
-    # Features outside our Kagi search + HTML/kagi fetch scope.
+    # Features outside our web search and page fetch scope.
     githubClone = { enabled = false; };
     githubPrIssue = { enabled = false; };
     youtube = { enabled = false; };
@@ -178,11 +178,8 @@ in
       userExtraDirs.${user} = [ ".pi/agent/sessions" ];
     };
 
-    # Kagi API key for pi-web-access. Master-encrypted source under
-    # secrets/pi/; rekey to each host that enables this module (`agenix rekey
-    # -f`), then rebuild.
-    age.secrets."pi/kagi-api-key" = {
-      rekeyFile = ../../../secrets/pi/kagi-api-key.age;
+    age.secrets."pi/tavily-api-key" = {
+      rekeyFile = ../../../secrets/pi/tavily-api-key.age;
       owner = user;
       mode = "0400";
     };
