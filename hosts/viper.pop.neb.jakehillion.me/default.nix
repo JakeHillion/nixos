@@ -49,8 +49,8 @@
     custom.sched_ext = {
       enable = true;
       scheduler = "scx_lavd";
+      extraArgs = [ "--powersave" ];
     };
-    services.scx.extraArgs = [ "--powersave" ];
 
     custom.impermanence.enable = true;
   };
