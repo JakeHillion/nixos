@@ -38,5 +38,8 @@
     ogygia.updated.settings.activate.allow_reboot = true;
 
     ogygia.hostinfod.enable = lib.mkForce false;
+
+    networking.useNetworkd = true;
+    services.resolved.enable = false;
   };
 }
