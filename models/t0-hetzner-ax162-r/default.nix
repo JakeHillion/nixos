@@ -45,13 +45,5 @@
       custom.impermanence.enable = true;
       custom.impermanence.cache.device = "/dev/mapper/disk1-crypt";
     }
-
-    (lib.mkIf config.custom.tang.enable {
-      boot.kernelParams =
-        let
-          ifcfg = builtins.head config.networking.interfaces.eth0.ipv4.addresses;
-        in
-        [ "ip=${ifcfg.address}::${config.networking.defaultGateway.address}:255.255.255.192:${config.networking.hostName}:eth0:none" ];
-    })
   ];
 }
