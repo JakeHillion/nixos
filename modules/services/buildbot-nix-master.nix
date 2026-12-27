@@ -126,6 +126,13 @@ in
         };
       });
 
+    # Upstream passes the PATH prefix to makeWrapper as a single argument,
+    # which makeWrapper rejects.
+    services.buildbot-nix.packages.buildbot-effects =
+      (config.services.buildbot-nix.packages.python.pkgs.callPackage "${buildbot-nix}/packages/buildbot-effects.nix" { }).overridePythonAttrs {
+        makeWrapperArgs = [ "--prefix" "PATH" ":" (lib.makeBinPath [ pkgs.bubblewrap ]) ];
+      };
+
     services.buildbot-nix.master = {
       enable = true;
       domain = cfg.domain;
