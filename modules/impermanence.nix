@@ -168,10 +168,10 @@ let
             ExecStop = pkgs.writeShellScript "unmount-${d.unit}" ''
               if ${findmnt} -rn --mountpoint ${d.target} >/dev/null; then
                 for attempt in 1 2 3 4 5; do
-                  fusermount -u ${d.target} && exit 0
+                  fusermount3 -u ${d.target} && exit 0
                   sleep 5
                 done
-                fusermount -u ${d.target} || fusermount -uz ${d.target}
+                fusermount3 -u ${d.target} || fusermount3 -uz ${d.target}
               fi
             '';
             Environment = "PATH=${lib.strings.makeBinPath [ pkgs.coreutils ]}:/run/wrappers/bin";
@@ -187,7 +187,7 @@ let
         persistentHomeMounts=()
         unmountPersistentHomeDirs() {
           for mnt in ''${persistentHomeMounts[@]+"''${persistentHomeMounts[@]}"}; do
-            fusermount -u "$mnt" || { sleep 1; fusermount -u "$mnt"; } || { sleep 1; fusermount -u "$mnt"; } || fusermount -uz "$mnt"
+            fusermount3 -u "$mnt" || { sleep 1; fusermount3 -u "$mnt"; } || { sleep 1; fusermount3 -u "$mnt"; } || fusermount3 -uz "$mnt"
           done
           persistentHomeMounts=()
         }
@@ -375,6 +375,9 @@ in
         { path = "${cfg.base}/system/etc/ssh/ssh_host_rsa_key"; type = "rsa"; bits = 4096; }
       ];
     };
+
+    # Home directories are bindfs mounts, which need the fusermount3 wrapper.
+    programs.fuse.enable = lib.mkIf (builtins.any (user: cfg.userExtraDirs.${user} or [ ] != [ ]) cfg.users) true;
 
     home-manager.users = lib.attrsets.genAttrs cfg.users homePersistence;
 

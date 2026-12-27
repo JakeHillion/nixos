@@ -52,7 +52,7 @@ in
       };
     };
 
-    services.displayManager.regreet = {
+    programs.regreet = {
       enable = true;
 
       font = {
@@ -89,7 +89,7 @@ in
             | xargs -I{} ${lib.getExe pkgs.wlr-randr} --output {} --transform ${cfg.greeterRotation}
         '';
       in
-      "${pkgs.dbus}/bin/dbus-run-session ${lib.getExe pkgs.cage} ${lib.escapeShellArgs config.services.displayManager.regreet.cageArgs} -- ${pkgs.writeShellScript "sleepy_regreet" ''
+      "${pkgs.dbus}/bin/dbus-run-session ${lib.getExe pkgs.cage} ${lib.escapeShellArgs config.programs.regreet.cageArgs} -- ${pkgs.writeShellScript "sleepy_regreet" ''
       ${rotate_displays}
 
       ${lib.getExe pkgs.swayidle} -w \
