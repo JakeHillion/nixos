@@ -1,7 +1,7 @@
 {
   "fileSystems": {
-    "/var/lib/postgresql/17": {
-      "device": "/data/system/var/lib/postgresql/17",
+    "/var/lib/postgresql/18": {
+      "device": "/data/system/var/lib/postgresql/18",
       "fsType": "none",
       "options": [
         "x-systemd.requires-mounts-for=/data/system",
