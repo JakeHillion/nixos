@@ -1,13 +1,11 @@
 {
-  "environment": {
-    "persistence": [
-      "/cache/system",
-      "/data/system"
-    ]
-  },
   "fileSystems": {
     "/data": {
       "neededForBoot": true
     }
-  }
+  },
+  "persistentStoragePaths": [
+    "/cache/system",
+    "/data/system"
+  ]
 }

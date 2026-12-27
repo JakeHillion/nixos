@@ -13,6 +13,6 @@ let
 
 in
 {
-  home-manager.users.jake.home.activation.createAndMountPersistentStoragePaths.data =
-    config.config.home-manager.users.jake.home.activation.createAndMountPersistentStoragePaths.data;
+  home-manager.users.jake.home.activation.mountPersistentHomeDirs.data =
+    config.config.home-manager.users.jake.home.activation.mountPersistentHomeDirs.data;
 }
