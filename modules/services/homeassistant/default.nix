@@ -160,6 +160,11 @@ in
 
       matter-server = {
         enable = true;
+        # cryptography rejects one of the DCL's PAA certificates, and the
+        # resulting error stops the server starting.
+        package = pkgs.python-matter-server.overridePythonAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ../../../patches/matter-server/skip-unparsable-paa-certificates.patch ];
+        });
         logLevel = "debug";
         extraArgs = {
           # Only the local Home Assistant talks to this.
