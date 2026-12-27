@@ -22,11 +22,6 @@
       '';
     };
 
-    boot.kernelParams =
-      let
-        ifcfg = builtins.head config.networking.interfaces.enp6s0.ipv4.addresses;
-      in
-      [ "ip=${ifcfg.address}::${config.networking.defaultGateway.address}:255.255.255.192:${config.networking.hostName}:eth0:none" ];
     custom.tang = {
       enable = true;
       networkingModule = "igb";
@@ -102,6 +97,7 @@
     };
 
     networking = {
+      useNetworkd = true;
       useDHCP = false;
       interfaces = {
         enp6s0 = {
@@ -125,6 +121,11 @@
         interface = "eth0";
       };
     };
+    systemd.network.links."10-eth0" = {
+      matchConfig.PermanentMACAddress = "9c:6b:00:55:dd:e5";
+      linkConfig.Name = "eth0";
+    };
+    services.resolved.enable = false;
 
     networking.firewall = {
       allowedTCPPorts = lib.mkForce [ ];
