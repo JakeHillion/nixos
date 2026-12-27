@@ -40,6 +40,201 @@ let
     chmod 1777 "$top/${cfg.cache.subvolume}"
     ${extra}
   '';
+
+  # "/a//b/" -> [ "a" "b" ]
+  splitPath = path: builtins.filter (s: builtins.isString s && s != "") (builtins.split "/" path);
+  concatPaths = paths:
+    lib.strings.optionalString (lib.strings.hasPrefix "/" (builtins.head paths)) "/"
+    + lib.strings.concatStringsSep "/" (lib.lists.concatMap splitPath paths);
+  # "/a/b/c" -> [ "/a" "/a/b" ]
+  parentsOf = path:
+    let parts = splitPath path; in
+    builtins.genList
+      (i: concatPaths [ "/" (lib.strings.concatStringsSep "/" (lib.lists.take (i + 1) parts)) ])
+      (builtins.length parts - 1);
+
+  # If the cache cannot be prepared, carry on with it and the directories
+  # persisted on it in RAM rather than failing local-fs.target and dropping to
+  # emergency mode. nofail drops the ordering before the filesystem targets, so
+  # add it back: boot still waits for the mounts.
+  cacheNofail = [
+    "nofail"
+    "x-systemd.before=local-fs.target"
+    "x-systemd.before=initrd-fs.target"
+  ];
+
+  systemStorage = "${cfg.base}/system";
+  cacheStorage = "${cfg.cache.path}/system";
+
+  # Persistent storage path -> directories bind mounted from it. Processed in
+  # attribute name order, which fixes the order directories are created in.
+  persistence = {
+    ${systemStorage} = [
+      "/etc/nixos"
+      "/var/lib/systemd/timers" # persistent timer "stamp" files, e.g. "stamp-nix-gc.timer"
+    ] ++
+    cfg.extraDirs ++
+    (lib.lists.optional config.services.postgresql.enable config.services.postgresql.dataDir) ++
+    (lib.lists.optional config.hardware.bluetooth.enable "/var/lib/bluetooth") ++
+    (lib.lists.optional (config.virtualisation.oci-containers.containers != { }) "/var/lib/containers") ++
+    (lib.lists.optional config.services.caddy.enable "/var/lib/caddy") ++
+    (lib.lists.optional config.services.unbound.enable "/var/lib/unbound") ++
+    (lib.lists.optional config.services.ntfy-sh.enable "/var/lib/private/ntfy-sh");
+  } // lib.attrsets.optionalAttrs cfg.cache.enable {
+    ${cacheStorage} = cfg.cache.extraDirs ++
+      (lib.lists.optional config.services.postgresqlBackup.enable config.services.postgresqlBackup.location);
+  };
+
+  directories = lib.lists.concatLists (lib.attrsets.mapAttrsToList
+    (storage: dirs: builtins.map (dir: { inherit storage dir; }) dirs)
+    persistence);
+
+  # Parents come first. A missing persistent copy is created root:root 0755,
+  # and its mount point is created and given the persistent copy's ownership
+  # and mode. Storage paths and their parents are their own persistent copy.
+  createDirectories =
+    let
+      storageDirs = lib.lists.unique (builtins.map (d: d.storage) directories);
+      storageParents = lib.lists.unique (lib.lists.concatMap parentsOf storageDirs);
+      parents = lib.lists.unique (lib.lists.concatMap
+        (d: builtins.map (dir: { inherit (d) storage; inherit dir; }) (parentsOf d.dir))
+        directories);
+    in
+    ''
+      persistDirectory() {
+        [ -d "$1$2" ] || install -d -m 0755 -o root -g root "$1$2" || return
+        [ -d "$2" ] || mkdir "$2" || return
+        chown --reference="$1$2" "$2" && chmod --reference="$1$2" "$2"
+      }
+    ''
+    + lib.strings.concatMapStrings
+      (d: "persistDirectory ${lib.strings.escapeShellArgs [ d.storage d.dir ]}\n")
+      (builtins.map (dir: { storage = ""; inherit dir; }) (storageParents ++ storageDirs) ++ parents ++ directories);
+
+  # Home directory files are home-manager symlinks into persistent storage.
+  # Home directories are bindfs mounts, held by a user service while the
+  # user's systemd instance runs and by home-manager activation while that runs.
+  homePersistence = user: { config, pkgs, ... }:
+    let
+      storage = "${cfg.base}/users/${user}";
+      files = cfg.userExtraFiles.${user} or [ ];
+      findmnt = "${pkgs.util-linux}/bin/findmnt";
+
+      dirs = builtins.map
+        (dir: rec {
+          source = lib.strings.escapeShellArg (concatPaths [ storage dir ]);
+          target = lib.strings.escapeShellArg (concatPaths [ config.home.homeDirectory dir ]);
+          # The unit keeps its name across generations: a switch stops a unit
+          # that disappears, which would unmount the directory.
+          unit = "bindMount-" + builtins.replaceStrings [ "." ] [ "" ]
+            (lib.strings.sanitizeDerivationName (lib.strings.removePrefix "/" source));
+          bindfs = "${pkgs.bindfs}/bin/bindfs -o no-allow-other,fsname=${source} ${source} ${target}";
+        })
+        (cfg.userExtraDirs.${user} or [ ]);
+
+      bindMountService = d: {
+        name = d.unit;
+        value = {
+          Unit = {
+            Description = "Bind mount ${d.source} at ${d.target}";
+            # Restarting would unmount the directory under running programs.
+            X-RestartIfChanged = false;
+            DefaultDependencies = false;
+            Before = [
+              "bluetooth.target"
+              "basic.target"
+              "default.target"
+              "paths.target"
+              "sockets.target"
+              "timers.target"
+            ];
+          };
+          Install.WantedBy = [ "paths.target" ];
+          Service = {
+            Type = "forking";
+            ExecStart = pkgs.writeShellScript d.unit ''
+              set -eu
+              ${findmnt} -rno TARGET | while read -r mnt; do
+                case $mnt in
+                  ${d.target} | ${d.target}/*)
+                    echo "$mnt is already mounted" >&2
+                    exit 1
+                    ;;
+                esac
+              done
+              mkdir -p ${d.target}
+              exec ${d.bindfs}
+            '';
+            ExecStop = pkgs.writeShellScript "unmount-${d.unit}" ''
+              if ${findmnt} -rn --mountpoint ${d.target} >/dev/null; then
+                for attempt in 1 2 3 4 5; do
+                  fusermount -u ${d.target} && exit 0
+                  sleep 5
+                done
+                fusermount -u ${d.target} || fusermount -uz ${d.target}
+              fi
+            '';
+            Environment = "PATH=${lib.strings.makeBinPath [ pkgs.coreutils ]}:/run/wrappers/bin";
+          };
+        };
+      };
+
+      # Directories already held by the user service are left alone. Anything
+      # mounted here is unmounted again before the user services are reloaded,
+      # or when activation fails.
+      mountDirs = ''
+        PATH=$PATH:/run/wrappers/bin
+        persistentHomeMounts=()
+        unmountPersistentHomeDirs() {
+          for mnt in ''${persistentHomeMounts[@]+"''${persistentHomeMounts[@]}"}; do
+            fusermount -u "$mnt" || { sleep 1; fusermount -u "$mnt"; } || { sleep 1; fusermount -u "$mnt"; } || fusermount -uz "$mnt"
+          done
+          persistentHomeMounts=()
+        }
+        trap unmountPersistentHomeDirs ERR
+        mountedBelow() {
+          ${findmnt} -rno TARGET | { while read -r mnt; do case $mnt in "$1"/*) exit 0 ;; esac; done; exit 1; }
+        }
+      '' + lib.strings.concatMapStrings
+        (d: ''
+          mkdir -p ${d.source} ${d.target}
+          if ${findmnt} -rn --mountpoint ${d.target} >/dev/null; then
+            :
+          elif mountedBelow ${d.target}; then
+            echo "Not mounting ${d.source} at ${d.target}, something is mounted below it" >&2
+          else
+            ${d.bindfs}
+            persistentHomeMounts+=(${d.target})
+          fi
+        '')
+        dirs;
+    in
+    {
+      home = {
+        file = builtins.listToAttrs (builtins.map
+          (file: { name = file; value.source = config.lib.file.mkOutOfStoreSymlink (concatPaths [ storage file ]); })
+          files);
+
+        activation = lib.mkMerge [
+          (lib.mkIf (dirs != [ ]) {
+            mountPersistentHomeDirs = config.lib.dag.entryBefore [ "writeBoundary" ] mountDirs;
+            unmountPersistentHomeDirs = config.lib.dag.entryBetween [ "reloadSystemd" ] [ "writeBoundary" ] "unmountPersistentHomeDirs\n";
+          })
+          (lib.mkIf (files != [ ]) {
+            createPersistentHomeFileDirs = config.lib.dag.entryBefore [ "writeBoundary" ]
+              "mkdir -p ${lib.strings.escapeShellArgs (lib.lists.unique (builtins.map (file: concatPaths [ storage (dirOf file) ]) files))}\n";
+          })
+        ];
+
+        sessionVariables = lib.attrsets.optionalAttrs config.programs.zoxide.enable { _ZO_DATA_DIR = "${storage}/.local/share/zoxide"; };
+      };
+
+      systemd.user.services = builtins.listToAttrs (builtins.map bindMountService dirs);
+
+      programs = {
+        zsh.history.path = lib.mkOverride 999 "${storage}/.zsh_history";
+      };
+    };
 in
 {
   options.custom.impermanence = {
@@ -93,63 +288,58 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions =
+      let
+        mountPoints = builtins.map (d: d.dir) directories;
+        duplicates = lib.lists.unique (builtins.filter
+          (dir: builtins.length (builtins.filter (d: d == dir) mountPoints) > 1)
+          mountPoints);
+      in
+      [{
+        assertion = duplicates == [ ];
+        message = "custom.impermanence: directories persisted more than once: ${lib.strings.concatStringsSep ", " duplicates}";
+      }];
+
+    warnings =
+      let
+        usersWithoutUid = builtins.attrNames (lib.attrsets.filterAttrs (_: u: u.uid == null) config.users.users);
+        groupsWithoutGid = builtins.attrNames (lib.attrsets.filterAttrs (_: g: g.gid == null) config.users.groups);
+        varLibNixosPersistent = builtins.any
+          (fs: builtins.elem fs.mountPoint [ "/var" "/var/lib" "/var/lib/nixos" ])
+          (builtins.attrValues config.fileSystems);
+      in
+      lib.lists.optional (!varLibNixosPersistent && (usersWithoutUid != [ ] || groupsWithoutGid != [ ])) ''
+        custom.impermanence: /var/lib/nixos is not persisted, so users and groups
+        without a fixed uid/gid are renumbered on every boot.
+        ${lib.strings.optionalString (usersWithoutUid != [ ]) "Users missing a uid: ${lib.strings.concatStringsSep ", " usersWithoutUid}"}
+        ${lib.strings.optionalString (groupsWithoutGid != [ ]) "Groups missing a gid: ${lib.strings.concatStringsSep ", " groupsWithoutGid}"}
+      '';
+
     fileSystems = lib.mkMerge [
       {
         ${cfg.base}.neededForBoot = true;
       }
-      (lib.mkIf cfg.cache.enable (
-        # If the cache cannot be prepared, carry on with it and the directories
-        # persisted on it in RAM rather than failing local-fs.target and
-        # dropping to emergency mode. nofail drops the ordering before the
-        # filesystem targets, so add it back: boot still waits for the mounts.
-        let
-          nofail = [
-            "nofail"
-            "x-systemd.before=local-fs.target"
-            "x-systemd.before=initrd-fs.target"
-          ];
-          cacheDirs = builtins.map
-            (d: if builtins.isString d then d else d.directory)
-            (config.environment.persistence."${cfg.cache.path}/system".directories or [ ]);
-        in
-        {
-          ${cfg.cache.path} = {
-            device = cfg.cache.device;
-            fsType = "btrfs";
-            options = [ "subvol=${cfg.cache.subvolume}" ] ++ nofail;
-            neededForBoot = true;
+      (lib.mkIf cfg.cache.enable {
+        ${cfg.cache.path} = {
+          device = cfg.cache.device;
+          fsType = "btrfs";
+          options = [ "subvol=${cfg.cache.subvolume}" ] ++ cacheNofail;
+          neededForBoot = true;
+        };
+      })
+      (builtins.listToAttrs (builtins.map
+        ({ storage, dir }: {
+          name = concatPaths [ "/" dir ];
+          value = {
+            device = concatPaths [ storage dir ];
+            fsType = "none";
+            noCheck = true;
+            options = [ "bind" "X-fstrim.notrim" "x-gvfs-hide" ]
+              ++ lib.lists.optionals (storage == cacheStorage) cacheNofail;
+            depends = [ storage ];
           };
-        } // lib.attrsets.genAttrs cacheDirs (_: { options = nofail; })
-      ))
-      (
-        # nixpkgs 26.05 dropped the "auto" default for fileSystems.<name>.fsType.
-        # impermanence creates bind-mount fileSystems entries without setting
-        # fsType, so supply "none" for every persisted directory.
-        let
-          inherit (lib) attrsets lists strings;
-          collectRootDirs = pcfg:
-            builtins.map
-              (d: if builtins.isString d then d else d.directory)
-              (pcfg.directories or [ ]);
-          collectUserDirs = pcfg:
-            lists.flatten (attrsets.mapAttrsToList
-              (user: ucfg:
-                let homeDir = config.users.users.${user}.home or "/home/${user}"; in
-                builtins.map
-                  (d:
-                    let sub = if builtins.isString d then d else d.directory; in
-                    "${homeDir}/${sub}")
-                  (ucfg.directories or [ ]))
-              (pcfg.users or { }));
-          allDirs = lists.flatten (attrsets.mapAttrsToList
-            (_: pcfg: collectRootDirs pcfg ++ collectUserDirs pcfg)
-            config.environment.persistence);
-          prependSlash = d: if strings.hasPrefix "/" d then d else "/" + d;
-        in
-        attrsets.listToAttrs (builtins.map
-          (d: { name = prependSlash d; value = { fsType = lib.mkDefault "none"; }; })
-          allDirs)
-      )
+        })
+        directories))
     ];
 
     # The cache is a disk-backed /tmp. Whenever it is about to be mounted and
@@ -164,7 +354,7 @@ in
       path = [ pkgs.btrfs-progs pkgs.util-linux ];
       script = recreateCacheSubvolume {
         mountPoint = cfg.cache.path;
-        # Activation has already created impermanence's directories at the
+        # Activation has already created the persisted directories at the
         # unmounted mount point. Recreate them on the new subvolume so their
         # bind mounts find their sources.
         extra = ''
@@ -186,61 +376,7 @@ in
       ];
     };
 
-    environment.persistence = lib.mkMerge [
-      {
-        "${cfg.base}/system" = {
-          hideMounts = true;
-
-          directories = [
-            "/etc/nixos"
-            "/var/lib/systemd/timers" # persistent timer "stamp" files, e.g. "stamp-nix-gc.timer"
-          ] ++
-          cfg.extraDirs ++
-          (lib.lists.optional config.services.postgresql.enable config.services.postgresql.dataDir) ++
-          (lib.lists.optional config.hardware.bluetooth.enable "/var/lib/bluetooth") ++
-          (lib.lists.optional (config.virtualisation.oci-containers.containers != { }) "/var/lib/containers") ++
-          (lib.lists.optional config.services.caddy.enable "/var/lib/caddy") ++
-          (lib.lists.optional config.services.unbound.enable "/var/lib/unbound") ++
-          (lib.lists.optional config.services.ntfy-sh.enable "/var/lib/private/ntfy-sh");
-        };
-      }
-      (lib.mkIf cfg.cache.enable {
-        "${cfg.cache.path}/system" = {
-          hideMounts = true;
-
-          directories = cfg.cache.extraDirs ++
-            (lib.lists.optional config.services.postgresqlBackup.enable config.services.postgresqlBackup.location);
-        };
-      })
-    ];
-
-    home-manager.users =
-      let
-        mkUser = (x:
-          let
-            homeCfg = config.home-manager.users."${x}";
-          in
-          {
-            name = x;
-            value = {
-              home = {
-                persistence."${cfg.base}/users/${x}" = {
-                  allowOther = false;
-
-                  files = cfg.userExtraFiles.${x} or [ ];
-                  directories = cfg.userExtraDirs.${x} or [ ];
-                };
-
-                sessionVariables = lib.attrsets.optionalAttrs homeCfg.programs.zoxide.enable { _ZO_DATA_DIR = "${cfg.base}/users/${x}/.local/share/zoxide"; };
-              };
-
-              programs = {
-                zsh.history.path = lib.mkOverride 999 "${cfg.base}/users/${x}/.zsh_history";
-              };
-            };
-          });
-      in
-      builtins.listToAttrs (builtins.map mkUser cfg.users);
+    home-manager.users = lib.attrsets.genAttrs cfg.users homePersistence;
 
     systemd = {
       tmpfiles.rules = lib.lists.flatten (builtins.map
@@ -255,20 +391,19 @@ in
     system.activationScripts =
       let
         usesPrivateDir = subdir:
-          builtins.any
-            (dir: lib.strings.hasPrefix "/var/${subdir}/private/"
-              (if builtins.isString dir then dir else dir.directory or dir.dirPath or ""))
-            (lib.lists.flatten (lib.attrsets.mapAttrsToList
-              (path: cfg: cfg.directories or [ ])
-              config.environment.persistence));
+          builtins.any (d: lib.strings.hasPrefix "/var/${subdir}/private/" d.dir) directories;
       in
-      lib.optionalAttrs (usesPrivateDir "lib")
-        {
-          fix-var-lib-private-permissions = {
-            text = "${lib.getExe' pkgs.coreutils "chmod"} 0700 /var/lib/private";
-            deps = [ "createPersistentStorageDirs" ];
-          };
-        } // lib.optionalAttrs (usesPrivateDir "cache") {
+      {
+        createPersistentStorageDirs = {
+          deps = [ "users" "groups" ];
+          text = createDirectories;
+        };
+      } // lib.attrsets.optionalAttrs (usesPrivateDir "lib") {
+        fix-var-lib-private-permissions = {
+          text = "${lib.getExe' pkgs.coreutils "chmod"} 0700 /var/lib/private";
+          deps = [ "createPersistentStorageDirs" ];
+        };
+      } // lib.attrsets.optionalAttrs (usesPrivateDir "cache") {
         fix-var-cache-private-permissions = {
           text = "${lib.getExe' pkgs.coreutils "chmod"} 0700 /var/cache/private";
           deps = [ "createPersistentStorageDirs" ];
