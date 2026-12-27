@@ -46,6 +46,8 @@ in
 
 
     ## Wireguard
+    # networkd can't create the interface in another network namespace.
+    networking.wireguard.useNetworkd = false;
     networking.wireguard.interfaces."downloads" = {
       privateKeyFile = config.age.secrets."downloads/wireguard".path;
       ips = [ "10.2.0.2/32" ];
