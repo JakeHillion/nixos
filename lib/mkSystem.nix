@@ -15,16 +15,10 @@
     inputs.disko.nixosModules.disko
     inputs.personal-agent.nixosModules.default
     inputs.hearthd.nixosModules.default
-    inputs.impermanence.nixosModules.impermanence
     inputs.magicbluetoothd.nixosModules.default
     inputs.nixos-generators.nixosModules.all-formats
     inputs.ogygia.nixosModules.default
 
     home-manager.nixosModules.default
-    {
-      home-manager.sharedModules = [
-        inputs.impermanence.nixosModules.home-manager.impermanence
-      ];
-    }
   ];
 }

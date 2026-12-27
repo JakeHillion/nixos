@@ -13,5 +13,7 @@ let
 in
 {
   fileSystems."/data".neededForBoot = config.config.fileSystems."/data".neededForBoot;
-  environment.persistence = builtins.attrNames config.config.environment.persistence;
+  persistentStoragePaths = lib.lists.sort (a: b: a < b) (lib.lists.unique (lib.lists.concatMap
+    (fs: fs.depends)
+    (builtins.filter (fs: builtins.elem "bind" fs.options) (builtins.attrValues config.config.fileSystems))));
 }
