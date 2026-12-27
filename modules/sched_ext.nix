@@ -1,7 +1,13 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, utils, ... }:
 
 let
   cfg = config.custom.sched_ext;
+
+  # Only the one scheduler, rather than the closure of every scx scheduler.
+  scx_lavd = pkgs.runCommand "scx_lavd" { } ''
+    mkdir -p $out/bin
+    install ${pkgs.unstable.scx.rustscheds}/bin/scx_lavd $out/bin
+  '';
 in
 {
   options.custom.sched_ext = {
@@ -13,6 +19,12 @@ in
         "scx_lavd"
       ]);
       default = null;
+    };
+
+    extraArgs = lib.mkOption {
+      description = "Arguments passed to the scheduler";
+      type = with lib.types; listOf str;
+      default = [ ];
     };
   };
 
@@ -31,13 +43,19 @@ in
     }
 
     (lib.mkIf (cfg.scheduler == "scx_lavd") {
-      services.scx = {
-        enable = true;
-        scheduler = "scx_lavd";
-        package = pkgs.runCommand "scx_lavd" { passthru.schedulers = [ "scx_lavd" ]; } ''
-          mkdir -p $out/bin
-          install ${pkgs.unstable.scx.rustscheds}/bin/scx_lavd $out/bin
-        '';
+      systemd.services.scx = {
+        description = "sched_ext scheduler";
+        wantedBy = [ "multi-user.target" ];
+
+        unitConfig.ConditionPathIsDirectory = "/sys/kernel/sched_ext";
+        startLimitIntervalSec = 30;
+        startLimitBurst = 2;
+
+        serviceConfig = {
+          Type = "simple";
+          ExecStart = utils.escapeSystemdExecArgs ([ "${scx_lavd}/bin/scx_lavd" ] ++ cfg.extraArgs);
+          Restart = "on-failure";
+        };
       };
     })
   ]);
