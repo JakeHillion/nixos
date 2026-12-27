@@ -39,7 +39,6 @@
 
     ogygia.hostinfod.enable = lib.mkForce false;
 
-    networking.useNetworkd = true;
     services.resolved.enable = false;
   };
 }

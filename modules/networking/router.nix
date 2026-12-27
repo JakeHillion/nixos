@@ -529,7 +529,7 @@ in
       # The router resolves through its configured nameservers. Ignoring the
       # leases' DNS servers also stops networkd pinning host routes to them via
       # the uplinks.
-      systemd.network.networks = lib.mkIf config.networking.useNetworkd (
+      systemd.network.networks =
         lib.attrsets.listToAttrs (map (uplink: lib.attrsets.nameValuePair "40-${uplink}" { dhcpV4Config.UseDNS = false; }) uplinks)
         //
         # The VLANs' parent carries no addresses and never leaves the configuring
@@ -543,8 +543,7 @@ in
             routes = map (prefix: { Destination = prefix; })
               (lib.lists.filter (prefix: prefix != null) [ netCfg.routed4 netCfg.routed6 ]);
           })
-          publicNetworks
-      );
+          publicNetworks;
 
       custom.impermanence.extraDirs = lib.mkIf (config.custom.impermanence.enable && dhcpNetworks != { }) [
         "/var/lib/private/kea"

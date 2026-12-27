@@ -32,7 +32,6 @@
       '';
     };
 
-    networking.useNetworkd = true;
     services.resolved.enable = false;
 
     networking.firewall.interfaces.enp1s0.allowedUDPPorts = [

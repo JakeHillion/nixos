@@ -38,7 +38,6 @@
     };
 
     # Networking
-    networking.useNetworkd = true;
     custom.networking.host = {
       enable = true;
       interface = "eth0";

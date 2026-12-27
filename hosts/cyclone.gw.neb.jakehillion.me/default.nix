@@ -32,7 +32,6 @@ in
     ## Interactive password
     custom.users.jake.password = true;
 
-    networking.useNetworkd = true;
     services.resolved.enable = false;
 
     environment.systemPackages = [ pkgs.dig ];

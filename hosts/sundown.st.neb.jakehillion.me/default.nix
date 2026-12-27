@@ -22,7 +22,6 @@
     custom.tang.enable = true;
     ogygia.updated.settings.activate.allow_reboot = true;
 
-    networking.useNetworkd = true;
     services.resolved.enable = false;
   };
 }

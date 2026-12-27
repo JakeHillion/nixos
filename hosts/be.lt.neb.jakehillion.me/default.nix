@@ -64,8 +64,6 @@
     };
 
     ## Networking
-    networking.useNetworkd = true;
-
     networking.firewall = {
       allowedTCPPorts = lib.mkForce [
         22 # SSH
