@@ -2,7 +2,7 @@
 
 let
   cfg = config.custom.services.radius;
-  inherit (config.custom.networking.wifi) identity;
+  inherit (config.custom.networking.wifi) identity certificates;
   inherit (config.custom.network) networks;
 
   # Read from the credentials systemd passes the service
@@ -10,6 +10,16 @@ let
 
   directory = "/var/lib/radius";
   environment = "${directory}/environment";
+
+  # Every host with a certificate, other than this one
+  hosts = lib.lists.remove cfg.name
+    (map (lib.strings.removeSuffix ".crt") (lib.attrsets.attrNames (builtins.readDir certificates)));
+
+  hostCertificates = pkgs.writeText "wifi-hosts.pem"
+    (lib.strings.concatMapStrings (host: builtins.readFile (certificates + "/${host}.crt")) hosts);
+
+  # Identities that belong to a certificate, and may only log in with it
+  isHost = "&User-Name =~ /^(${lib.strings.concatMapStringsSep "|" (host: lib.strings.escapeRegex "${host}.${config.ogygia.domain}") hosts})$/i";
 
   radiusd = pkgs.writeText "radiusd.conf" ''
     name = radiusd
@@ -52,18 +62,23 @@ let
         rcode = reject
       }
       eap {
-        default_eap_type = peap
+        default_eap_type = tls
         max_sessions = 1024
 
         tls-config wifi {
           private_key_file = ${credentials}/key.pem
           certificate_file = ${credentials}/cert.pem
           auto_chain = no
+          ca_file = ${hostCertificates}
           cache {
             enable = no
           }
         }
 
+        tls {
+          tls = wifi
+          virtual_server = certificate
+        }
         ttls {
           tls = wifi
           default_eap_type = mschapv2
@@ -87,6 +102,11 @@ let
       }
 
       authorize {
+        if (${isHost}) {
+          update control {
+            &EAP-Type := TLS
+          }
+        }
         eap
       }
       authenticate {
@@ -117,9 +137,27 @@ let
       }
     }
 
+    # Runs once a client has proved that it holds a listed certificate's key
+    server certificate {
+      authorize {
+        if (&User-Name != &TLS-Client-Cert-Common-Name) {
+          reject
+        }
+        update control {
+          &Auth-Type := Accept
+        }
+        update reply {
+          &Tunnel-Private-Group-Id := "${toString networks.lan.vlan}"
+        }
+      }
+    }
+
     # Runs inside the PEAP and TTLS tunnels
     server password {
       authorize {
+        if (${isHost}) {
+          reject
+        }
         users
         if (notfound || noop) {
           reject
@@ -156,6 +194,13 @@ in
 {
   options.custom.services.radius = {
     enable = lib.mkEnableOption "the RADIUS server for the home wifi";
+
+    name = lib.mkOption {
+      type = lib.types.str;
+      default = lib.strings.removeSuffix ".${config.ogygia.domain}" config.networking.fqdn;
+      readOnly = true;
+      description = "Registry name of this host";
+    };
   };
 
   config = lib.mkIf cfg.enable {
