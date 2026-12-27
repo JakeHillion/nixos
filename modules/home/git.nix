@@ -30,18 +30,6 @@ in
       home.packages = with pkgs; [ git-branchless unstable.jujutsu ];
 
       programs = {
-        sapling = lib.mkIf (config.custom.user == "jake") {
-          enable = true;
-          userName = "Jake Hillion";
-          userEmail = "jake@hillion.co.uk";
-
-          extraConfig = {
-            ui = {
-              "merge:interactive" = ":merge3";
-            };
-          };
-        };
-
         jujutsu = lib.mkIf (config.custom.user == "jake") {
           enable = true;
           package = pkgs.unstable.jujutsu;
