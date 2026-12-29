@@ -144,7 +144,6 @@ in
               "goose.pop.${domain}"
               "iceman.cx.${domain}"
               "slider.pop.${domain}"
-              "viper.pop.${domain}"
             ];
             sources = [
               "37.27.136.99/32" # iceman
