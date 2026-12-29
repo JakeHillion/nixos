@@ -53,7 +53,7 @@ in
               bob = "172.20.0.24";
               jakehillion-mba-m2-15 = "172.20.0.6";
               jakehillion-mba-m5-15 = "172.20.0.30";
-              macvm = "172.20.0.22";
+              # macvm = "172.20.0.22"; # removed 29/12/2026
             };
             mob = {
               jakes-ipad = "172.20.0.17";
