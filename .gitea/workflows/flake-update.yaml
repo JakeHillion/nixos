@@ -71,3 +71,21 @@ jobs:
         # Fixed branch per input: a re-run replaces the previous attempt, and
         # `ogygia update canary flake-update/<input>` needs no revision lookup.
         run: git push --force origin "HEAD:refs/heads/flake-update/$INPUT"
+
+      - name: Update the open pull request
+        if: steps.update.outputs.old != steps.update.outputs.new
+        env:
+          INPUT: ${{ github.event.inputs.input || 'hearthd' }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          api() { curl --fail --silent --show-error -H "Authorization: token $TOKEN" "$@"; }
+
+          pr="$(api "$API/pulls?state=open&limit=50" | jq --arg ref "flake-update/$INPUT" 'first(.[] | select(.head.ref == $ref) | .number) // empty')"
+          if [ -z "$pr" ]; then
+            echo "no open pull request for flake-update/$INPUT"
+            exit 0
+          fi
+
+          jq -n --arg body "$(git log -1 --format=%b)" '{ body: $body }' |
+            api -X PATCH -H "Content-Type: application/json" --data @- "$API/pulls/$pr" >/dev/null

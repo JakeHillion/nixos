@@ -5,15 +5,15 @@ only manual merges so the queue is the only way in.
 
 --- a/lib/modules/platform/gitea/index.ts
 +++ b/lib/modules/platform/gitea/index.ts
-@@ -353,10 +353,7 @@
-           PRMergeMethod.options.filter((style) => isAllowed(style, repo)),
-         );
-       } else {
--        logger.debug(
--          'Repository has no allowed merge methods - aborting renovation',
--        );
--        throw new Error(REPOSITORY_BLOCKED);
-+        logger.debug('Repository has no allowed merge methods');
-       }
+@@ -341,10 +341,7 @@
+     if (mergeStyle) {
+       config.mergeMethod = mergeStyle;
+     } else {
+-      logger.debug(
+-        'Repository has no allowed merge methods - aborting renovation',
+-      );
+-      throw new Error(REPOSITORY_BLOCKED);
++      logger.debug('Repository has no allowed merge methods');
+     }
  
-       try {
+     // Determine author email and branches
