@@ -53,7 +53,7 @@ in
               bob = "172.20.0.24";
               jakehillion-mba-m2-15 = "172.20.0.6";
               jakehillion-mba-m5-15 = "172.20.0.30";
-              macvm = "172.20.0.22";
+              # macvm = "172.20.0.22"; # removed 29/12/2026
             };
             mob = {
               jakes-ipad = "172.20.0.17";
@@ -66,7 +66,7 @@ in
               slider = "172.20.0.21";
               sodium = "172.20.0.8"; # removed 18/04/2025
               stinger = "172.20.0.9";
-              viper = "172.20.0.20";
+              # viper = "172.20.0.20"; # removed 29/12/2026
             };
             rig = {
               merlin = "172.20.0.10";
