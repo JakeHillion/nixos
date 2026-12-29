@@ -62,11 +62,6 @@ in
   "modules/services/downloads/deluge_auth.age".publicKeys = jake_users ++ [ neb.st.phoenix ];
 
   # Gitea Secrets
-  "modules/services/gitea/lfs_jwt_secret.age".publicKeys = jake_users ++ [ neb.cx.boron ];
-  "modules/services/gitea/mailer_password.age".publicKeys = jake_users ++ [ neb.cx.boron ];
-  "modules/services/gitea/oauth_jwt_secret.age".publicKeys = jake_users ++ [ neb.cx.boron ];
-  "modules/services/gitea/security_secret_key.age".publicKeys = jake_users ++ [ neb.cx.boron ];
-  "modules/services/gitea/security_internal_token.age".publicKeys = jake_users ++ [ neb.cx.boron ];
 
   # HomeAssistant Secrets
   "secrets/homeassistant/secrets.yaml.age".publicKeys = jake_users ++ [ neb.pop.stinger ];
