@@ -182,9 +182,11 @@ in
 
         mailer = {
           ENABLED = true;
-          SMTP_ADDR = "smtp.mailgun.org:587";
-          FROM = "gitea@mg.hillion.co.uk";
-          USER = "gitea@mg.hillion.co.uk";
+          PROTOCOL = "smtps";
+          SMTP_ADDR = "mx.jakehillion.me";
+          SMTP_PORT = 465;
+          FROM = "gitea@hillion.co.uk";
+          USER = "gitea@hillion.co.uk";
         };
         security = {
           INSTALL_LOCK = true;

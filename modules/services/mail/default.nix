@@ -181,6 +181,7 @@ in
                 # Envelope senders each authenticated user may submit as
                 allowedSenders = pkgs.writeText "allowed-senders" ''
                   jake@jakehillion.me @jakehillion.me, jake@hillion.co.uk
+                  gitea@hillion.co.uk gitea@hillion.co.uk
                 '';
               in
               ''
@@ -201,6 +202,7 @@ in
                 action "deliver" lmtp "/run/dovecot2/lmtp" rcpt-to virtual <virtuals>
                 action "outbound" relay host smtp+tls://mythic@smtp-auth.mythic-beasts.com:587 auth <credentials> helo ${hostname}
 
+                match from any for rcpt-to "gitea@hillion.co.uk" reject
                 match from any for domain "jakehillion.me" action "deliver"
                 match from any for domain "hillion.co.uk" action "deliver"
                 match from auth for any action "outbound"
