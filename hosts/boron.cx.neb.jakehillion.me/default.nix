@@ -133,8 +133,8 @@
       interfaces = {
         eth0 = {
           allowedTCPPorts = lib.mkForce [
-            22 # SSH
-            3022 # SSH (Gitea) - redirected to 22
+            22 # SSH (Gitea)
+            3022 # SSH
             80 # HTTP 1-2
             443 # HTTPS 1-2
             7654 # Tang

@@ -495,11 +495,9 @@ in
     };
 
     # Drop any traffic from runner VMs to private RFC1918 / CGNAT space.
-    # Uses iptables extraCommands rather than nftables to coexist with the
-    # host's existing iptables-based firewall (the Gitea SSH redirect rules
-    # in modules/services/gitea/gitea.nix use the same mechanism, and mixing
-    # nftables.enable with networking.firewall.extraCommands fails the
-    # NixOS firewall assertion).
+    # Uses iptables extraCommands to match the host's iptables-based
+    # firewall: mixing nftables.enable with networking.firewall.extraCommands
+    # fails the NixOS firewall assertion.
     networking.firewall.extraCommands = ''
       iptables -I FORWARD -i ${bridgeName} -d 10.0.0.0/8     -j DROP
       iptables -I FORWARD -i ${bridgeName} -d 100.64.0.0/10  -j DROP
