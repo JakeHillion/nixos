@@ -64,14 +64,6 @@
       # Delegation
       custom.impermanence.enable = true;
     }
-
-    (lib.mkIf config.custom.tang.enable {
-      boot.kernelParams =
-        let
-          ifcfg = builtins.head config.networking.interfaces.eth0.ipv4.addresses;
-        in
-        [ "ip=${ifcfg.address}::${config.networking.defaultGateway.address}:255.255.255.0:${config.networking.hostName}:eth0:none" ];
-    })
   ];
 }
 
