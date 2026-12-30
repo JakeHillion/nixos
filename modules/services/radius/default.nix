@@ -119,17 +119,9 @@ let
         if (!&reply:Tunnel-Private-Group-Id) {
           reject
         }
-        # The access points put clients without a VLAN on their untagged network
-        elsif (&reply:Tunnel-Private-Group-Id == "${toString networks.lan.vlan}") {
-          update reply {
-            &Tunnel-Private-Group-Id !* ANY
-          }
-        }
-        else {
-          update reply {
-            &Tunnel-Type := VLAN
-            &Tunnel-Medium-Type := IEEE-802
-          }
+        update reply {
+          &Tunnel-Type := VLAN
+          &Tunnel-Medium-Type := IEEE-802
         }
         Post-Auth-Type REJECT {
           eap
