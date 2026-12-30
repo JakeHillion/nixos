@@ -504,6 +504,16 @@ in
       ipv6.addresses = [{ address = bridgeAddress6; prefixLength = 64; }];
       ipv6.routes = map (vm: { address = vm.ipv6Address; prefixLength = 128; }) vmsWithIpv6;
     };
+    # The bridge has no carrier until a VM attaches. Address it regardless, and
+    # don't wait for it to come online, nor create it in initrd.
+    systemd.network.networks."40-${bridgeName}" = {
+      networkConfig.ConfigureWithoutCarrier = true;
+      linkConfig.RequiredForOnline = "no";
+    };
+    boot.initrd.systemd.network = {
+      netdevs."40-${bridgeName}".enable = false;
+      networks."40-${bridgeName}".enable = false;
+    };
 
     boot.kernel.sysctl = {
       "net.ipv4.ip_forward" = lib.mkDefault true;
