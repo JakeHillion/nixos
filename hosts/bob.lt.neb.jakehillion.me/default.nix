@@ -101,15 +101,11 @@
     };
 
     ## Networking
-    networking.useNetworkd = true;
-
     networking.firewall = {
       allowedTCPPorts = lib.mkForce [
         22 # SSH
       ];
       allowedUDPPorts = lib.mkForce [ ];
     };
-
-    services.resolved.enable = false;
   };
 }
