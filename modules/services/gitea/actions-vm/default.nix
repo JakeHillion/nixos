@@ -487,16 +487,6 @@ in
       address = bridgeAddress;
       prefixLength = bridgePrefix;
     }];
-    # The bridge has no carrier until a VM attaches. Address it regardless, and
-    # don't wait for it to come online, nor create it in initrd.
-    systemd.network.networks."40-${bridgeName}" = {
-      networkConfig.ConfigureWithoutCarrier = true;
-      linkConfig.RequiredForOnline = "no";
-    };
-    boot.initrd.systemd.network = {
-      netdevs."40-${bridgeName}".enable = false;
-      networks."40-${bridgeName}".enable = false;
-    };
 
     networking.nat = {
       enable = true;
