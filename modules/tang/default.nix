@@ -161,36 +161,17 @@ in
       # networkd's default DUID is derived from the machine ID, which differs
       # between initrd and stage 2 and isn't persisted, so each stage would
       # present a different DHCP client ID. Derive it from the MAC instead.
-      systemd.network.config.dhcpV4Config.DUIDType =
-        lib.mkIf config.networking.useNetworkd "link-layer";
+      systemd.network.config.dhcpV4Config.DUIDType = "link-layer";
 
       boot.initrd = {
         availableKernelModules = [ cfg.networkingModule ];
 
-        # Hosts on networkd in stage 2 run the same networkd configuration in
-        # initrd, translated from networking.* by boot.initrd.network.enable,
-        # so stage 2 takes over the links exactly as initrd configured them.
-        network.enable = config.networking.useNetworkd;
+        # Run the same networkd configuration in initrd as in stage 2,
+        # translated from networking.* by boot.initrd.network.enable, so stage 2
+        # takes over the links exactly as initrd configured them.
+        network.enable = true;
 
-        systemd.network = lib.mkMerge [
-          (lib.mkIf config.networking.useNetworkd {
-            config.dhcpV4Config.DUIDType = "link-layer";
-          })
-
-          # Hosts on scripted networking get networkd configured directly. The
-          # translation doesn't tolerate scripted-only route schemas (e.g. a
-          # string metric in a route's options).
-          (lib.mkIf (!config.networking.useNetworkd) {
-            enable = true;
-            # Fallback DHCP on the tang interface. Hosts that set a static
-            # `ip=...` kernel parameter get a higher-priority 91-*.network from
-            # systemd-network-generator that wins over this 99-*.
-            networks."99-tang-dhcp" = {
-              matchConfig.Driver = cfg.networkingModule;
-              networkConfig.DHCP = "yes";
-            };
-          })
-        ];
+        systemd.network.config.dhcpV4Config.DUIDType = "link-layer";
 
         # Only for the clevis tooling. Devices handed to boot.initrd.clevis get
         # a single attempt that leaves systemd-cryptsetup an empty key file

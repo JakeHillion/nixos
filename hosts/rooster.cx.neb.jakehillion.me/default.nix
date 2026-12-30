@@ -78,10 +78,7 @@
       fsType = "tracefs";
     };
 
-    networking = {
-      useNetworkd = true;
-      useDHCP = false;
-    };
+    networking.useDHCP = false;
     custom.networking.host = {
       enable = true;
       interface = "eth0";

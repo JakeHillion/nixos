@@ -1,9 +1,10 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, utils, ... }:
 
 let
   cfg = config.custom.services.gitea.actions-vm;
 
   bridgeName = "br-runners";
+  bridgeDevice = "${utils.escapeSystemdPath "/sys/subsystem/net/devices/${bridgeName}"}.device";
   bridgeCidr = "10.108.28.0/24";
   bridgeAddress = "10.108.28.1";
   bridgePrefix = 24;
@@ -363,18 +364,10 @@ let
   mkInstanceService = i: lib.nameValuePair "gitea-actions-vm-${toString i}" {
     description = "Gitea Actions VM runner #${toString i}";
     wantedBy = [ "multi-user.target" ];
-    # Wants= (not just After=) so the bridge services are guaranteed to be in
+    # Wants= (not just After=) so the bridge device is guaranteed to be in
     # the same activation transaction; without Wants= our After= is advisory.
-    after = [
-      "network-online.target"
-      "${bridgeName}-netdev.service"
-      "network-addresses-${bridgeName}.service"
-    ];
-    wants = [
-      "network-online.target"
-      "${bridgeName}-netdev.service"
-      "network-addresses-${bridgeName}.service"
-    ];
+    after = [ "network-online.target" bridgeDevice ];
+    wants = [ "network-online.target" bridgeDevice ];
 
     # nixos-rebuild must never restart a VM directly. If a VM is running a CI
     # job we'd interrupt it; if it's idle, the reconcile unit

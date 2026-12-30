@@ -154,10 +154,7 @@ in
     systemd.services."container@frigate".requires = [ "zfs-mount.service" ];
 
     ## Networking
-    networking = {
-      useNetworkd = true;
-      useDHCP = lib.mkForce false;
-    };
+    networking.useDHCP = lib.mkForce false;
     systemd.network = {
       # TODO: the enabled systemd-resolved breaks `hostname -f`
       enable = true;

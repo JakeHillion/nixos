@@ -10,7 +10,5 @@ in
     # Enable automatic timezone detection based on GeoClue location
     # This uses the same GeoClue service that timewall uses for wallpapers
     services.automatic-timezoned.enable = lib.mkDefault true;
-
-    custom.networking.wifi.enable = true;
   };
 }

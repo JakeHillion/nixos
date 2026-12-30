@@ -57,10 +57,7 @@
     };
     users.users.jake.extraGroups = [ "podman" ];
 
-    networking = {
-      useNetworkd = true;
-      useDHCP = false;
-    };
+    networking.useDHCP = false;
     custom.networking.host = {
       enable = true;
       interface = "enp5s0f1np1";

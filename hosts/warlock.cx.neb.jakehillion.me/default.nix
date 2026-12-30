@@ -26,7 +26,6 @@
     ogygia.updated.settings.activate.allow_reboot = true;
 
     networking = {
-      useNetworkd = true;
       nameservers = lib.mkBefore [ config.custom.network.networks.lan.gateway ];
     };
     custom.networking.host = {

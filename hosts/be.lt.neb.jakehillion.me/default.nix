@@ -32,6 +32,21 @@
       ];
     };
 
+    ## WiFi
+    age.secrets."wifi/be.lt.${config.ogygia.domain}" = {
+      file = ../../secrets/wifi/be.lt.${config.ogygia.domain}.age;
+      owner = "wpa_supplicant";
+      group = "wpa_supplicant";
+    };
+    networking.wireless = {
+      enable = true;
+      secretsFile = config.age.secrets."wifi/be.lt.${config.ogygia.domain}".path;
+
+      networks = {
+        "Hillion WPA3 Network".pskRaw = "ext:HILLION_WPA3_NETWORK_PSK";
+      };
+    };
+
     ## Desktop
     custom.users.jake.password = true;
     custom.desktop.sway.enable = true;
@@ -49,8 +64,6 @@
     };
 
     ## Networking
-    networking.useNetworkd = true;
-
     networking.firewall = {
       allowedTCPPorts = lib.mkForce [
         22 # SSH

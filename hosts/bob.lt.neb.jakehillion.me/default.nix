@@ -48,6 +48,44 @@
     hardware.bluetooth.enable = true;
     services.blueman.enable = true;
 
+    ## WiFi
+    age.secrets."wifi" = {
+      file = ./wifi.env.age;
+      owner = "wpa_supplicant";
+      group = "wpa_supplicant";
+    };
+    networking.wireless = {
+      enable = true;
+      secretsFile = config.age.secrets."wifi".path;
+      userControlled = true;
+
+      networks = {
+        "Hillion WPA3 Network".pskRaw = "ext:HILLION_WPA3_NETWORK_PSK";
+        "some-windburned-bisection".pskRaw = "ext:STARLINK_PSK";
+        "Hyperoptic Fibre D584 5ghz".pskRaw = "ext:HYPEROPTIC_PSK";
+        "instructional-blank-cursor" = {
+          pskRaw = "ext:TRAVEL_PSK";
+          priority = 10;
+        };
+
+        "Jake’s iPhone" = {
+          pskRaw = "ext:JAKES_IPHONE_PSK";
+          authProtocols = [ "WPA-PSK" ];
+          priority = -10;
+        };
+        "assuming-ungenerous-forger" = {
+          pskRaw = "ext:FORGER_PSK";
+          priority = -9;
+        };
+
+
+        "Plaza Premium Lounge".pskRaw = "ext:PLAZA_PREMIUM_PSK";
+        "ANA WiFi Service" = { };
+        "ASPIRE Guest" = { };
+        "lfevents".pskRaw = "ext:LFEVENTS_PSK";
+      };
+    };
+
     ## Desktop
     custom.users.jake.password = true;
     custom.desktop.sway.enable = true;
@@ -63,8 +101,6 @@
     };
 
     ## Networking
-    networking.useNetworkd = true;
-
     networking.firewall = {
       allowedTCPPorts = lib.mkForce [
         22 # SSH

@@ -47,7 +47,6 @@
 
     # Networking
     networking = {
-      useNetworkd = true;
       usePredictableInterfaceNames = false;
       interfaces.eth0 = {
         ipv4.addresses = [{

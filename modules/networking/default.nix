@@ -7,7 +7,7 @@
     ./registry.nix
     ./router.nix
     ./time.nix
-    ./wifi
+    ./wifi/identity.nix
   ];
 
   options.custom.network.self = lib.mkOption {

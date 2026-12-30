@@ -59,6 +59,7 @@
     };
 
     networking = rec {
+      useNetworkd = true;
       nameservers = [ "1.1.1.1" "8.8.8.8" ];
       networkmanager.dns = "none";
     };

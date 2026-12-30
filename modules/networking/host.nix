@@ -56,16 +56,13 @@ in
         (perInterface (addressed "dhcp") { useDHCP = true; })
       ];
 
-      # networkd needs the gateway's interface named. Scripted networking finds
-      # it from the address, and given a name adds a host route to the gateway.
-      defaultGateway = lib.mkIf (untaggedStatic != { }) ({
+      defaultGateway = lib.mkIf (untaggedStatic != { }) {
         address = networks.${lib.lists.head (lib.attrsets.attrNames untaggedStatic)}.gateway;
-      } // lib.attrsets.optionalAttrs config.networking.useNetworkd {
         interface = cfg.interface;
-      });
+      };
     };
 
-    systemd.network.networks = lib.mkIf config.networking.useNetworkd (lib.mkMerge [
+    systemd.network.networks = lib.mkMerge [
       # Only the untagged network provides the default route and DNS
       (perUnit (lib.attrsets.filterAttrs (netName: _: tagged ? ${netName}) (addressed "dhcp")) (_: {
         dhcpV4Config = {
@@ -80,7 +77,7 @@ in
         networkConfig.LinkLocalAddressing = "no";
         linkConfig.RequiredForOnline = "no";
       }))
-    ]);
+    ];
 
     # Only the untagged network is needed to reach tang in initrd
     boot.initrd.systemd.network = lib.mkIf (config.boot.initrd.network.enable && tagged != { }) {
