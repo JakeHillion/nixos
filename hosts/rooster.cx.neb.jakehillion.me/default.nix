@@ -78,18 +78,10 @@
       fsType = "tracefs";
     };
 
-    networking = {
-      useNetworkd = true;
-      useDHCP = false;
-    };
+    networking.useDHCP = false;
     custom.networking.host = {
       enable = true;
       interface = "eth0";
     };
-    systemd.network.links."10-eth0" = {
-      matchConfig.PermanentMACAddress = config.custom.network.self.mac;
-      linkConfig.Name = "eth0";
-    };
-    services.resolved.enable = false;
   };
 }
