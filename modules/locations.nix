@@ -69,6 +69,7 @@ in
           privatebin = "iceman.cx.${config.ogygia.domain}";
           prometheus = "boron.cx.${config.ogygia.domain}";
           radicale = "boron.cx.${config.ogygia.domain}";
+          radius = "cyclone.gw.${config.ogygia.domain}";
           renovate = "iceman.cx.${config.ogygia.domain}";
           restic = "phoenix.st.${config.ogygia.domain}";
           searxng = "warlock.cx.${config.ogygia.domain}";
