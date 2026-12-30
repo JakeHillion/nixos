@@ -30,10 +30,6 @@ in
     neb.st.phoenix
   ];
 
-  # WiFi Environment Files
-  "secrets/wifi/be.lt.neb.jakehillion.me.age".publicKeys = jake_users ++ [ neb.lt.be ];
-  "hosts/bob.lt.neb.jakehillion.me/wifi.env.age".publicKeys = [ users.jake.bob neb.lt.bob ];
-
   # Matrix Secrets
   "modules/services/matrix/matrix.hillion.co.uk/macaroon_secret_key.age".publicKeys = jake_users ++ [ neb.cx.boron ];
   "modules/services/matrix/matrix.hillion.co.uk/email.age".publicKeys = jake_users ++ [ neb.cx.boron ];
