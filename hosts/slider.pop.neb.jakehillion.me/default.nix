@@ -43,22 +43,15 @@
       "10.0.0.24@53"
     ];
 
-    services.resolved.enable = false;
-
     # Networking
     networking = {
-      useNetworkd = true;
-      usePredictableInterfaceNames = false;
       interfaces.eth0 = {
         ipv4.addresses = [{
           address = "10.0.0.24";
           prefixLength = 24;
         }];
       };
-      defaultGateway = {
-        address = "10.0.0.1";
-        interface = "eth0";
-      };
+      defaultGateway = "10.0.0.1";
 
       firewall = {
         allowedTCPPorts = lib.mkForce [

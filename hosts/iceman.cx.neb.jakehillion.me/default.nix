@@ -91,7 +91,6 @@
     };
 
     networking = {
-      useNetworkd = true;
       useDHCP = false;
       interfaces.eth0 = {
         ipv4.addresses = [{
@@ -121,10 +120,5 @@
         interface = "eth0";
       };
     };
-    systemd.network.links."10-eth0" = {
-      matchConfig.PermanentMACAddress = "9c:6b:00:4e:f8:f9";
-      linkConfig.Name = "eth0";
-    };
-    services.resolved.enable = false;
   };
 }
