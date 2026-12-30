@@ -20,8 +20,5 @@
 
     ## Custom Services
     custom.tang.enable = true;
-
-    networking.useNetworkd = true;
-    services.resolved.enable = false;
   };
 }

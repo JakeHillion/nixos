@@ -162,9 +162,8 @@ in
       appName = "Hillion Gitea";
 
       database = {
-        type = "sqlite3";
+        type = "postgres";
         name = "gitea";
-        path = "${config.services.gitea.stateDir}/data/gitea.db";
       };
       lfs.enable = true;
 
