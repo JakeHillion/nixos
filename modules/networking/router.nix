@@ -567,6 +567,8 @@ in
           # Configure interfaces for DHCP
           interfaces-config = {
             interfaces = lib.attrsets.attrNames dhcpNetworks;
+            service-sockets-max-retries = 60;
+            service-sockets-retry-wait-time = 5000;
           };
 
           lease-database = {
