@@ -28,7 +28,9 @@
         "iot",
         "lan",
         "openclaw"
-      ]
+      ],
+      "service-sockets-max-retries": 60,
+      "service-sockets-retry-wait-time": 5000
     },
     "lease-database": {
       "name": "/var/lib/kea/dhcp4.leases",
