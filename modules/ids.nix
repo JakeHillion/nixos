@@ -38,6 +38,7 @@
       vms = 423;
       chhoto-url = 424;
       ogygia-nix-fixer = 425;
+      radius = 426;
 
       ## Consistent People
       jake = 1000;
@@ -78,6 +79,7 @@
       vms = 423;
       chhoto-url = 424;
       ogygia-nix-fixer = 425;
+      radius = 426;
 
       ## Consistent Groups
       mediaaccess = 1200;

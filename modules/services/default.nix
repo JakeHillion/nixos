@@ -42,6 +42,7 @@
     ./personal-agent
     ./privatebin.nix
     ./radicale.nix
+    ./radius
     ./renovate
     ./restic
     ./searxng
