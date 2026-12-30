@@ -22,6 +22,9 @@ in
     boot.kernelParams = [
       "zfs.zfs_arc_max=34359738368"
 
+      # for tang - no idea why this is needed
+      "ip=dhcp"
+
       "ixgbe.allow_unsupported_sfp=1"
     ];
     boot.extraModprobeConfig = ''
@@ -154,10 +157,7 @@ in
     systemd.services."container@frigate".requires = [ "zfs-mount.service" ];
 
     ## Networking
-    networking = {
-      useNetworkd = true;
-      useDHCP = lib.mkForce false;
-    };
+    networking.useDHCP = lib.mkForce false;
     systemd.network = {
       # TODO: the enabled systemd-resolved breaks `hostname -f`
       enable = true;
@@ -205,7 +205,6 @@ in
         "10-lan" = {
           matchConfig.Name = "sfp0";
           networkConfig.DHCP = "ipv4";
-          dhcpV4Config.ClientIdentifier = "mac";
           linkConfig.RequiredForOnline = "routable";
 
           vlan = lib.attrsets.attrNames taggedNetworks;
@@ -217,20 +216,11 @@ in
           linkConfig.RequiredForOnline = "routable";
 
           dhcpV4Config = {
-            ClientIdentifier = "mac";
             UseGateway = false;
             UseDNS = false;
           };
         })
         taggedNetworks;
-    };
-
-    # The networks above are set directly rather than through networking.*,
-    # so initrd gets none of them. Tang needs only the untagged network.
-    boot.initrd.systemd.network.networks."10-lan" = {
-      matchConfig.Name = "sfp0";
-      networkConfig.DHCP = "ipv4";
-      dhcpV4Config.ClientIdentifier = "mac";
     };
 
     networking.firewall = {
