@@ -1,0 +1,7 @@
+1 = { description = "Openreach modem", native = "vdsl" }
+2 = { description = "Trunk", native = "lan", tagged = "all" }
+3 = { description = "U7-Pro XGS", native = "lan", tagged = "all" }
+4 = "warlock.cx"
+5-8 = { native = "lan" }
+9 = { description = "cyclone.gw", tagged = "all" }
+10 = { description = "media-switch", native = "lan", tagged = "all" }

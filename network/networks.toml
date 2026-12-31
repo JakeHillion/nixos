@@ -38,3 +38,7 @@ vlan = 7
 ipv4 = "10.116.242.0/24"
 router = "cyclone.gw"
 pool = { start = "10.116.242.64", end = "10.116.242.254" }
+
+# The Openreach modem, which cyclone reaches over the switches
+[vdsl]
+vlan = 200

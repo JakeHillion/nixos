@@ -83,7 +83,8 @@ def port_settings(port, default):
     mode = port.get("tagged_vlan_mgmt") or "auto"
     return {
         "name": port.get("name"),
-        "native_networkconf_id": port.get("native_networkconf_id") or default,
+        # Empty means no untagged network, absent means the default one
+        "native_networkconf_id": port.get("native_networkconf_id", default),
         "tagged_vlan_mgmt": mode,
         "excluded_networkconf_ids": (
             sorted(port.get("excluded_networkconf_ids") or [])
@@ -108,9 +109,7 @@ def wanted_settings(number, want, have, networks, default):
             sys.exit(f"port {number}: the controller has no VLAN {vlan}")
         return by_vlan[vlan]
 
-    if want["native"] is None:
-        sys.exit(f"port {number}: a UniFi port needs a native network")
-    native = network_id(want["native"])
+    native = "" if want["native"] is None else network_id(want["native"])
 
     if want["tagged"] == "all":
         mode, excluded = "auto", []

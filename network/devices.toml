@@ -122,3 +122,11 @@ kind = "unifi"
 [tv-switch]
 mac = "d8:b3:70:fc:a6:1e"
 kind = "unifi"
+
+[workbench-switch]
+mac = "74:f9:2c:a8:09:8a"
+kind = "unifi"
+
+[media-switch]
+mac = "74:f9:2c:a8:08:22"
+kind = "unifi"
