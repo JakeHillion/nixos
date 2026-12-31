@@ -19,64 +19,16 @@ let
   # Captures the access point's address, which the handshake is computed over
   isKeyNetwork = "&Called-Station-Id =~ /^${lib.strings.concatStringsSep "-" (lib.lists.replicate 6 "([0-9a-f]{2})")}:${lib.strings.escapeRegex keySsid}$/i";
 
-  wifi-key = pkgs.writeShellApplication {
-    name = "wifi-key";
-    runtimeInputs = with pkgs; [ coreutils gnugrep gnused util-linux ];
-    text = ''
-      file="${keyFile}"
+  wifi-keyd = pkgs.writers.writePython3 "wifi-keyd"
+    { flakeIgnore = [ "E203" "W503" ]; }
+    (builtins.readFile ./wifi_keyd.py);
 
-      usage() {
-        echo "usage: wifi-key add NAME NETWORK | wifi-key remove NAME | wifi-key list" >&2
-        exit 2
-      }
+  wifi-key = pkgs.writers.writePython3Bin "wifi-key"
+    { flakeIgnore = [ "E203" "W503" ]; }
+    (builtins.readFile ./wifi_key.py);
 
-      fail() {
-        echo "wifi-key: $1" >&2
-        exit 1
-      }
-
-      # The server reads the file on every join, so it's only ever swapped whole
-      replace() {
-        install -m 0600 -o radius -g radius /dev/stdin "$file.new"
-        sync "$file.new"
-        mv "$file.new" "$file"
-      }
-
-      exec 9> "${keyDirectory}/lock"
-      flock 9
-
-      name="''${2:-}"
-      case "''${1:-} $#" in
-        "add 3" | "remove 2")
-          [[ "$name" =~ ^[a-z0-9-]+$ ]] || fail "names are lowercase letters, digits and hyphens"
-          ;;
-        "list 1") ;;
-        *) usage ;;
-      esac
-
-      case "$1" in
-        add)
-          case "$3" in
-            ${lib.strings.concatStringsSep "\n      " (lib.attrsets.mapAttrsToList (name: network: "${name}) vlan=${toString network.vlan} ;;") networks)}
-            *) fail "no network called $3" ;;
-          esac
-          if grep -q "^$name," "$file"; then fail "$name already has a key"; fi
-          password=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
-          # As much entropy as the 256-bit key WPA2 derives from it
-          password="''${password:0:43}"
-          { cat "$file"; echo "$name,$password,,$vlan"; } | replace
-          echo "$password"
-          ;;
-        remove)
-          grep -q "^$name," "$file" || fail "no key called $name"
-          sed "/^$name,/d" "$file" | replace
-          ;;
-        list)
-          cut -d, -f1,4 --output-delimiter=" " "$file"
-          ;;
-      esac
-    '';
-  };
+  networkVlans = (pkgs.formats.json { }).generate "wifi-networks.json"
+    (lib.attrsets.mapAttrs (_: network: network.vlan) networks);
 
   # Every host with a certificate, other than this one
   hosts = lib.lists.remove cfg.name
@@ -122,6 +74,10 @@ let
         filename = ${keyFile}
         # A cached key would outlive its removal from the file
         cache_size = 0
+      }
+      # Refuses a key past its expiry. Before that, tells the access point how
+      # long the device may stay.
+      expiration {
       }
       linelog log_key {
         filename = syslog
@@ -242,6 +198,14 @@ let
             &Tunnel-Medium-Type := IEEE-802
           }
         }
+        # A key that expires is named NAME@TIME in the file
+        if (&reply:PSK-Identity =~ /^([^@]+)@([0-9]+)$/) {
+          update {
+            &control:Expiration := "%{2}"
+            &reply:PSK-Identity := "%{1}"
+          }
+          expiration
+        }
         if (&reply:PSK-Identity) {
           # The access point repeats the name when it accounts for the device
           update reply {
@@ -351,6 +315,30 @@ in
         sync
         mv ${environment}.new ${environment}
       '';
+    };
+
+    # Opened by systemd so that only root can connect, though the daemon isn't
+    # root itself
+    systemd.sockets.wifi-keyd = {
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "/run/wifi-keyd.sock" ];
+      socketConfig.SocketMode = "0600";
+    };
+
+    systemd.services.wifi-keyd = {
+      description = "Manage the wifi password of each device";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "wifi-keyd.socket" ];
+      serviceConfig = {
+        ExecStart = "${wifi-keyd} --state ${keyDirectory}/keys.json --csv ${keyFile} ${networkVlans}";
+        User = "radius";
+        Group = "radius";
+        UMask = "0077";
+        StateDirectory = "wifi-keys";
+        StateDirectoryMode = "0700";
+        Restart = "always";
+        RestartSec = "5s";
+      };
     };
 
     services.freeradius = {

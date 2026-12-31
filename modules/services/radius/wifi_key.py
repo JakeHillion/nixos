@@ -1,0 +1,76 @@
+"""Manages the wifi passwords of devices, through wifi-keyd."""
+
+import argparse
+import json
+import re
+import socket
+import sys
+import time
+
+SOCKET = "/run/wifi-keyd.sock"
+UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+
+def duration(text):
+    match = re.fullmatch(r"([1-9][0-9]*)([mhdw])", text)
+    if not match:
+        raise argparse.ArgumentTypeError("use a duration such as 12h or 7d")
+    return int(match[1]) * UNITS[match[2]]
+
+
+def call(request):
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(SOCKET)
+        with connection.makefile("rw") as stream:
+            print(json.dumps(request), file=stream, flush=True)
+            reply = stream.readline()
+    if not reply:
+        sys.exit("wifi-key: wifi-keyd failed, see its journal")
+    reply = json.loads(reply)
+    if "error" in reply:
+        sys.exit(f"wifi-key: {reply['error']}")
+    return reply
+
+
+def date(timestamp):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="wifi-key", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    add = commands.add_parser(
+        "add", help="create a key, printing its password"
+    )
+    add.add_argument("name")
+    add.add_argument("network")
+    add.add_argument(
+        "--expires",
+        dest="lifetime",
+        type=duration,
+        metavar="DURATION",
+        help="stop the key working after this long, such as 7d",
+    )
+    remove = commands.add_parser("remove", help="delete a key")
+    remove.add_argument("name")
+    commands.add_parser("list", help="show every key")
+
+    try:
+        reply = call(vars(parser.parse_args()))
+    except OSError as error:
+        sys.exit(f"wifi-key: {SOCKET}: {error.strerror}")
+
+    if "password" in reply:
+        print(reply["password"])
+    if "keys" in reply:
+        rows = [("NAME", "NETWORK", "CREATED", "EXPIRES")]
+        for name, key in sorted(reply["keys"].items()):
+            expires = date(key["expires"]) if "expires" in key else "never"
+            rows.append((name, key["network"], date(key["created"]), expires))
+        widths = [max(map(len, column)) for column in zip(*rows)]
+        for row in rows:
+            print("  ".join(map(str.ljust, row, widths)).rstrip())
+
+
+if __name__ == "__main__":
+    main()
