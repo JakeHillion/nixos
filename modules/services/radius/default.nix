@@ -15,6 +15,7 @@ let
   keySsid = "retro-pompous-woodcarver";
   keyDirectory = "/var/lib/wifi-keys";
   keyFile = "${keyDirectory}/${keySsid}.csv";
+  keyReports = "${keyDirectory}/reports";
 
   # Captures the access point's address, which the handshake is computed over
   isKeyNetwork = "&Called-Station-Id =~ /^${lib.strings.concatStringsSep "-" (lib.lists.replicate 6 "([0-9a-f]{2})")}:${lib.strings.escapeRegex keySsid}$/i";
@@ -86,6 +87,11 @@ let
       linelog log_accounting {
         filename = syslog
         format = "Accounting %{Acct-Status-Type} for %{User-Name} on %{Calling-Station-Id}"
+      }
+      # Read by wifi-keyd, to tell when each key was last used
+      linelog report_key {
+        filename = ${keyReports}
+        format = "%l %{User-Name}"
       }
       files users {
         filename = ${credentials}/users
@@ -221,6 +227,13 @@ let
 
       accounting {
         log_accounting
+        if (${isKeyNetwork}) {
+          report_key {
+            fail = 1
+          }
+          # The access point needs its reply even if the report can't be written
+          ok
+        }
       }
     }
 
@@ -330,7 +343,7 @@ in
       wantedBy = [ "multi-user.target" ];
       requires = [ "wifi-keyd.socket" ];
       serviceConfig = {
-        ExecStart = "${wifi-keyd} --state ${keyDirectory}/keys.json --csv ${keyFile} ${networkVlans}";
+        ExecStart = "${wifi-keyd} --state ${keyDirectory}/keys.json --csv ${keyFile} --reports ${keyReports} ${networkVlans}";
         User = "radius";
         Group = "radius";
         UMask = "0077";
