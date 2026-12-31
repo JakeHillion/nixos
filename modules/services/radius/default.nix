@@ -84,11 +84,10 @@ let
         filename = syslog
         format = "Accounting %{Acct-Status-Type} for %{User-Name} on %{Calling-Station-Id}"
       }
-      # Read by wifi-keyd, to tell when each key was last used and which
-      # devices are connected with it
+      # Read by wifi-keyd, to tell when each key was last used
       linelog report_key {
         filename = ${keyReports}
-        format = "%l %{Acct-Status-Type} %{Packet-Src-IP-Address} %{Calling-Station-Id} %{Acct-Session-Id} %{hex:NAS-Identifier} %{User-Name}"
+        format = "%l %{User-Name}"
       }
       files users {
         filename = ${credentials}/users
@@ -199,17 +198,6 @@ let
           update reply {
             &Tunnel-Type := VLAN
             &Tunnel-Medium-Type := IEEE-802
-          }
-        }
-        # A key that expires is named NAME@TIME in the file. The access point
-        # isn't told how long is left, because with a Session-Timeout it turns
-        # the device away the first time it joins.
-        if (&reply:PSK-Identity =~ /^([^@]+)@([0-9]+)$/) {
-          if (<integer>"%l" >= "%{2}") {
-            reject
-          }
-          update reply {
-            &PSK-Identity := "%{1}"
           }
         }
         if (&reply:PSK-Identity) {
@@ -342,11 +330,8 @@ in
       description = "Manage the wifi password of each device";
       wantedBy = [ "multi-user.target" ];
       requires = [ "wifi-keyd.socket" ];
-      wants = [ "radius-secret.service" ];
-      after = [ "radius-secret.service" ];
       serviceConfig = {
-        EnvironmentFile = environment;
-        ExecStart = "${wifi-keyd} --state ${keyDirectory}/keys.json --csv ${keyFile} --reports ${keyReports} --freeradius ${config.services.freeradius.package} ${networkVlans}";
+        ExecStart = "${wifi-keyd} --state ${keyDirectory}/keys.json --csv ${keyFile} --reports ${keyReports} ${networkVlans}";
         User = "radius";
         Group = "radius";
         UMask = "0077";

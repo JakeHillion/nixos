@@ -2,20 +2,11 @@
 
 import argparse
 import json
-import re
 import socket
 import sys
 import time
 
 SOCKET = "/run/wifi-keyd.sock"
-UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
-
-
-def duration(text):
-    match = re.fullmatch(r"([1-9][0-9]*)([mhdw])", text)
-    if not match:
-        raise argparse.ArgumentTypeError("use a duration such as 12h or 7d")
-    return int(match[1]) * UNITS[match[2]]
 
 
 def call(request):
@@ -44,16 +35,7 @@ def main():
     )
     add.add_argument("name")
     add.add_argument("network")
-    add.add_argument(
-        "--expires",
-        dest="lifetime",
-        type=duration,
-        metavar="DURATION",
-        help="stop the key working after this long, such as 7d",
-    )
-    remove = commands.add_parser(
-        "remove", help="delete a key, disconnecting its devices"
-    )
+    remove = commands.add_parser("remove", help="delete a key")
     remove.add_argument("name")
     commands.add_parser("list", help="show every key")
 
@@ -64,18 +46,11 @@ def main():
 
     if "password" in reply:
         print(reply["password"])
-    if "disconnected" in reply:
-        count = reply["disconnected"]
-        print(f"Disconnected {count} device{'' if count == 1 else 's'}")
-        for mac in reply["failed"]:
-            print(f"wifi-key: couldn't disconnect {mac}", file=sys.stderr)
     if "keys" in reply:
-        rows = [("NAME", "NETWORK", "CREATED", "LAST USED", "EXPIRES")]
+        rows = [("NAME", "NETWORK", "CREATED", "LAST USED")]
         for name, key in sorted(reply["keys"].items()):
             used = date(key["last_used"]) if "last_used" in key else "never"
-            expires = date(key["expires"]) if "expires" in key else "never"
-            created = date(key["created"])
-            rows.append((name, key["network"], created, used, expires))
+            rows.append((name, key["network"], date(key["created"]), used))
         widths = [max(map(len, column)) for column in zip(*rows)]
         for row in rows:
             print("  ".join(map(str.ljust, row, widths)).rstrip())
