@@ -61,8 +61,9 @@ let
             *) fail "no network called $3" ;;
           esac
           if grep -q "^$name," "$file"; then fail "$name already has a key"; fi
-          password=$(head -c 512 /dev/urandom | tr -dc 'a-hjkmnp-z2-9')
-          password="''${password:0:16}"
+          password=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+          # As much entropy as the 256-bit key WPA2 derives from it
+          password="''${password:0:43}"
           { cat "$file"; echo "$name,$password,,$vlan"; } | replace
           echo "$password"
           ;;
