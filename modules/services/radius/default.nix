@@ -11,6 +11,72 @@ let
   directory = "/var/lib/radius";
   environment = "${directory}/environment";
 
+  # The network that takes a password per device
+  keySsid = "retro-pompous-woodcarver";
+  keyDirectory = "/var/lib/wifi-keys";
+  keyFile = "${keyDirectory}/${keySsid}.csv";
+
+  # Captures the access point's address, which the handshake is computed over
+  isKeyNetwork = "&Called-Station-Id =~ /^${lib.strings.concatStringsSep "-" (lib.lists.replicate 6 "([0-9a-f]{2})")}:${lib.strings.escapeRegex keySsid}$/i";
+
+  wifi-key = pkgs.writeShellApplication {
+    name = "wifi-key";
+    runtimeInputs = with pkgs; [ coreutils gnugrep gnused util-linux ];
+    text = ''
+      file="${keyFile}"
+
+      usage() {
+        echo "usage: wifi-key add NAME NETWORK | wifi-key remove NAME | wifi-key list" >&2
+        exit 2
+      }
+
+      fail() {
+        echo "wifi-key: $1" >&2
+        exit 1
+      }
+
+      # The server reads the file on every join, so it's only ever swapped whole
+      replace() {
+        install -m 0600 -o radius -g radius /dev/stdin "$file.new"
+        sync "$file.new"
+        mv "$file.new" "$file"
+      }
+
+      exec 9> "${keyDirectory}/lock"
+      flock 9
+
+      name="''${2:-}"
+      case "''${1:-} $#" in
+        "add 3" | "remove 2")
+          [[ "$name" =~ ^[a-z0-9-]+$ ]] || fail "names are lowercase letters, digits and hyphens"
+          ;;
+        "list 1") ;;
+        *) usage ;;
+      esac
+
+      case "$1" in
+        add)
+          case "$3" in
+            ${lib.strings.concatStringsSep "\n      " (lib.attrsets.mapAttrsToList (name: network: "${name}) vlan=${toString network.vlan} ;;") networks)}
+            *) fail "no network called $3" ;;
+          esac
+          if grep -q "^$name," "$file"; then fail "$name already has a key"; fi
+          password=$(head -c 512 /dev/urandom | tr -dc 'a-hjkmnp-z2-9')
+          password="''${password:0:16}"
+          { cat "$file"; echo "$name,$password,,$vlan"; } | replace
+          echo "$password"
+          ;;
+        remove)
+          grep -q "^$name," "$file" || fail "no key called $name"
+          sed "/^$name,/d" "$file" | replace
+          ;;
+        list)
+          cut -d, -f1,4 --output-delimiter=" " "$file"
+          ;;
+      esac
+    '';
+  };
+
   # Every host with a certificate, other than this one
   hosts = lib.lists.remove cfg.name
     (map (lib.strings.removeSuffix ".crt") (lib.attrsets.attrNames (builtins.readDir certificates)));
@@ -50,6 +116,20 @@ let
     }
 
     modules {
+      # Finds the key a device used, from its half of the WPA2 handshake
+      dpsk {
+        filename = ${keyFile}
+        # A cached key would outlive its removal from the file
+        cache_size = 0
+      }
+      linelog log_key {
+        filename = syslog
+        format = "Key %{reply:PSK-Identity} used by %{Calling-Station-Id}"
+      }
+      linelog log_accounting {
+        filename = syslog
+        format = "Accounting %{Acct-Status-Type} for %{User-Name} on %{Calling-Station-Id}"
+      }
       files users {
         filename = ${credentials}/users
         key = "%{User-Name}"
@@ -57,6 +137,9 @@ let
       pap {
       }
       mschap {
+      }
+      always ok {
+        rcode = ok
       }
       always reject {
         rcode = reject
@@ -100,32 +183,79 @@ let
         ipaddr = *
         port = 1812
       }
+      listen {
+        type = acct
+        ipaddr = *
+        port = 1813
+      }
 
       authorize {
-        if (${isHost}) {
-          update control {
-            &EAP-Type := TLS
+        if (&EAP-Message) {
+          if (${isHost}) {
+            update control {
+              &EAP-Type := TLS
+            }
+          }
+          eap
+        }
+        elsif (${isKeyNetwork}) {
+          update request {
+            &Called-Station-MAC := "0x%{1}%{2}%{3}%{4}%{5}%{6}"
+            &Called-Station-SSID := "${keySsid}"
+          }
+          if (&FreeRADIUS-802.1X-Anonce) {
+            update control {
+              &Auth-Type := dpsk
+            }
+          }
+          # Asked before the handshake, about the device's address alone
+          else {
+            update control {
+              &Auth-Type := Accept
+            }
           }
         }
-        eap
+        else {
+          reject
+        }
       }
       authenticate {
         eap
+        Auth-Type dpsk {
+          dpsk
+          if (updated) {
+            ok
+          }
+        }
       }
       post-auth {
         update {
           &reply: += &session-state:
         }
-        if (!&reply:Tunnel-Private-Group-Id) {
-          reject
+        if (&EAP-Message || &FreeRADIUS-802.1X-Anonce) {
+          if (!&reply:Tunnel-Private-Group-Id) {
+            reject
+          }
+          update reply {
+            &Tunnel-Type := VLAN
+            &Tunnel-Medium-Type := IEEE-802
+          }
         }
-        update reply {
-          &Tunnel-Type := VLAN
-          &Tunnel-Medium-Type := IEEE-802
+        if (&reply:PSK-Identity) {
+          # The access point repeats the name when it accounts for the device
+          update reply {
+            &Tunnel-Password := &reply:Pre-Shared-Key
+            &User-Name := &reply:PSK-Identity
+          }
+          log_key
         }
         Post-Auth-Type REJECT {
           eap
         }
+      }
+
+      accounting {
+        log_accounting
       }
     }
 
@@ -200,7 +330,9 @@ in
 
     age.secrets."radius/users".rekeyFile = ./users.age;
 
-    custom.impermanence.extraDirs = lib.mkIf config.custom.impermanence.enable [ directory ];
+    custom.impermanence.extraDirs = lib.mkIf config.custom.impermanence.enable [ directory keyDirectory ];
+
+    environment.systemPackages = [ wifi-key ];
 
     # Shared with the access points, through the RADIUS profile in UniFi
     systemd.services.radius-secret = {
@@ -231,6 +363,8 @@ in
       wants = [ "wifi-identity.service" "radius-secret.service" ];
       after = [ "wifi-identity.service" "radius-secret.service" ];
       restartTriggers = [ config.age.secrets."radius/users".file ];
+      # It won't start without the file
+      preStart = lib.mkBefore "[ -e ${keyFile} ] || (umask 077; touch ${keyFile})";
       serviceConfig = {
         LoadCredential = [
           "key.pem:${identity.key}"
@@ -239,6 +373,8 @@ in
         ];
         EnvironmentFile = environment;
         RuntimeDirectory = "radiusd";
+        StateDirectory = "wifi-keys";
+        StateDirectoryMode = "0700";
         Restart = lib.mkForce "always";
         RestartSec = lib.mkForce "5s";
       };
