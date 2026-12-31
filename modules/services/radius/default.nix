@@ -76,10 +76,6 @@ let
         # A cached key would outlive its removal from the file
         cache_size = 0
       }
-      # Refuses a key past its expiry. Before that, tells the access point how
-      # long the device may stay.
-      expiration {
-      }
       linelog log_key {
         filename = syslog
         format = "Key %{reply:PSK-Identity} used by %{Calling-Station-Id}"
@@ -203,14 +199,6 @@ let
             &Tunnel-Type := VLAN
             &Tunnel-Medium-Type := IEEE-802
           }
-        }
-        # A key that expires is named NAME@TIME in the file
-        if (&reply:PSK-Identity =~ /^([^@]+)@([0-9]+)$/) {
-          update {
-            &control:Expiration := "%{2}"
-            &reply:PSK-Identity := "%{1}"
-          }
-          expiration
         }
         if (&reply:PSK-Identity) {
           # The access point repeats the name when it accounts for the device

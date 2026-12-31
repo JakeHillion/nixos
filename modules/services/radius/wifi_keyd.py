@@ -21,10 +21,9 @@ import time
 # The first file descriptor systemd passes to a service
 LISTEN_FD = 3
 
-# The access point reports each connected device every hour
-REPORT_INTERVAL = 3600
-# Long enough for every connected device to report, even if it misses one
-REPORT_WINDOW = 3 * REPORT_INTERVAL
+# How often to look for reports without being asked anything, in seconds, so
+# that they don't pile up
+POLL_INTERVAL = 3600
 
 
 class Refused(Exception):
@@ -45,8 +44,6 @@ class Keys:
         self.state = state
         self.csv = csv
         self.reports = reports
-        # The latest run of reports without a gap longer than the window
-        self.first_report = self.last_report = 0
         self.networks = networks
         try:
             with open(state) as file:
@@ -57,22 +54,18 @@ class Keys:
 
     def save(self):
         replace(self.state, json.dumps(self.keys, indent=2) + "\n")
-        self.render()
+
+    def identity(self, name):
+        """What the access point knows a key by. Names can be reused, so the
+        ID tells a key from earlier ones."""
+        return f"{name}.{self.keys[name]['id']}"
 
     def render(self):
-        """The expiry travels in the name, so FreeRADIUS can enforce it."""
         lines = []
         for name, key in self.keys.items():
-            identity = f"{name}@{key['expires']}" if "expires" in key else name
             vlan = self.networks[key["network"]]
-            lines.append(f"{identity},{key['password']},,{vlan}\n")
+            lines.append(f"{self.identity(name)},{key['password']},,{vlan}\n")
         replace(self.csv, "".join(lines))
-
-    def next_expiry(self):
-        return min(
-            (key["expires"] for key in self.keys.values() if "expires" in key),
-            default=None,
-        )
 
     def take_reports(self):
         """FreeRADIUS starts a new file once the current one is renamed."""
@@ -87,7 +80,7 @@ class Keys:
         self.read_reports(taken)
 
     def read_reports(self, path):
-        with open(path, "r+") as file:
+        with open(path, "r+", errors="replace") as file:
             # FreeRADIUS may have been about to write when the file was
             # renamed. It moves to the new file if it finds this one locked or
             # deleted, so it has to be deleted before it's unlocked.
@@ -98,76 +91,37 @@ class Keys:
             os.unlink(path)
 
     def report(self, line):
-        match = re.fullmatch(r"([0-9]{10}) ([a-z0-9-]+)\n", line)
-        if not match or match[2] not in self.keys:
+        match = re.fullmatch(
+            r"(?P<time>[0-9]{10})"
+            r" (?P<identity>(?P<name>[a-z0-9-]+)\.[0-9a-f]+)\n",
+            line,
+        )
+        if not match:
             return
-        when = int(match[1])
-        key = self.keys[match[2]]
-        # Names can be reused, so it may be about an earlier key
-        if when < key["created"]:
+        name = match["name"]
+        if name not in self.keys or match["identity"] != self.identity(name):
             return
-        key["last_used"] = max(when, key.get("last_used", 0))
-        if when > self.last_report + REPORT_WINDOW:
-            self.first_report = when
-        self.last_report = max(when, self.last_report)
+        key = self.keys[name]
+        key["last_used"] = max(int(match["time"]), key.get("last_used", 0))
 
-    def unused(self, now):
-        """Every key looks unused if the access point stops reporting, and
-        still does just after it resumes."""
-        if (
-            self.last_report < now - REPORT_WINDOW
-            or self.first_report > now - REPORT_WINDOW
-        ):
-            return []
-        return [
-            name
-            for name, key in self.keys.items()
-            if "expire_if_unused" in key
-            and key.get("last_used", key["created"]) + key["expire_if_unused"]
-            <= now
-        ]
-
-    def expire(self):
-        now = time.time()
-        expired = {
-            name
-            for name, key in self.keys.items()
-            if "expires" in key and key["expires"] <= now
-        }.union(self.unused(now))
-        if not expired:
-            return
-        for name in expired:
-            del self.keys[name]
-        self.save()
-        for name in expired:
-            print(f"Key {name} expired", flush=True)
-
-    def add(self, name, network, lifetime=None, expire_if_unused=None):
+    def add(self, name, network):
         if not re.fullmatch(r"[a-z0-9-]+", name):
             raise Refused("names are lowercase letters, digits and hyphens")
         if network not in self.networks:
             raise Refused(f"no network called {network}")
         if name in self.keys:
             raise Refused(f"{name} already has a key")
-        if expire_if_unused is not None and expire_if_unused <= REPORT_WINDOW:
-            raise Refused(
-                "use is only reported hourly, so a key can't expire after"
-                f" {REPORT_WINDOW // 3600}h unused or less"
-            )
         alphabet = string.ascii_letters + string.digits
-        created = int(time.time())
         key = {
+            "id": secrets.token_hex(4),
             # As much entropy as the 256-bit key WPA2 derives from it
             "password": "".join(secrets.choice(alphabet) for _ in range(43)),
             "network": network,
-            "created": created,
+            "created": int(time.time()),
         }
-        if lifetime is not None:
-            key["expires"] = created + lifetime
-        if expire_if_unused is not None:
-            key["expire_if_unused"] = expire_if_unused
         self.keys[name] = key
         self.save()
+        self.render()
         return {"password": key["password"]}
 
     def remove(self, name):
@@ -175,12 +129,14 @@ class Keys:
             raise Refused(f"no key called {name}")
         del self.keys[name]
         self.save()
+        self.render()
         return {}
 
     def list(self):
+        private = {"id", "password"}
         return {
             "keys": {
-                name: {k: v for k, v in key.items() if k != "password"}
+                name: {k: v for k, v in key.items() if k not in private}
                 for name, key in self.keys.items()
             }
         }
@@ -205,20 +161,11 @@ def main():
         keys = Keys(args.state, args.csv, args.reports, json.load(file))
 
     listener = socket.socket(fileno=LISTEN_FD)
-    # Follows the wall clock, which can be corrected long after boot
-    timer = os.timerfd_create(time.CLOCK_REALTIME)
 
     while True:
-        # An initial time of zero disarms the timer
-        os.timerfd_settime(
-            timer,
-            flags=os.TFD_TIMER_ABSTIME,
-            initial=keys.next_expiry() or 0,
-        )
-        ready, _, _ = select.select([listener, timer], [], [], REPORT_INTERVAL)
+        ready, _, _ = select.select([listener], [], [], POLL_INTERVAL)
         keys.take_reports()
-        keys.expire()
-        if listener not in ready:
+        if not ready:
             continue
         connection, _ = listener.accept()
         with connection, connection.makefile("rw") as stream:
