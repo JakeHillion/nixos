@@ -20,12 +20,10 @@ let
   # Captures the access point's address, which the handshake is computed over
   isKeyNetwork = "&Called-Station-Id =~ /^${lib.strings.concatStringsSep "-" (lib.lists.replicate 6 "([0-9a-f]{2})")}:${lib.strings.escapeRegex keySsid}$/i";
 
-  wifi-keyd = pkgs.writers.writePython3 "wifi-keyd"
-    { flakeIgnore = [ "E203" "W503" ]; }
+  wifi-keyd = pkgs.writers.writePython3 "wifi-keyd" { }
     (builtins.readFile ./wifi_keyd.py);
 
-  wifi-key = pkgs.writers.writePython3Bin "wifi-key"
-    { flakeIgnore = [ "E203" "W503" ]; }
+  wifi-key = pkgs.writers.writePython3Bin "wifi-key" { }
     (builtins.readFile ./wifi_key.py);
 
   networkVlans = (pkgs.formats.json { }).generate "wifi-networks.json"

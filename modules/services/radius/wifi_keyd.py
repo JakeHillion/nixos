@@ -119,8 +119,6 @@ class Keys:
         self.state = state
         self.csv = csv
         self.reports = reports
-        # The latest run of reports without a gap longer than the window
-        self.first_report = self.last_report = 0
         self.networks = networks
         try:
             with open(state) as file:
@@ -224,9 +222,6 @@ class Keys:
         else:
             sessions[session_id] = {**session, "seen": when}
         key["last_used"] = max(when, key.get("last_used", 0))
-        if when > self.last_report + REPORT_WINDOW:
-            self.first_report = when
-        self.last_report = max(when, self.last_report)
 
     def forget_sessions(self):
         """A session whose Stop was lost just goes quiet."""
@@ -238,29 +233,13 @@ class Keys:
                 if session["seen"] >= oldest
             }
 
-    def unused(self, now):
-        """Every key looks unused if the access point stops reporting, and
-        still does just after it resumes."""
-        if (
-            self.last_report < now - REPORT_WINDOW
-            or self.first_report > now - REPORT_WINDOW
-        ):
-            return []
-        return [
-            name
-            for name, key in self.keys.items()
-            if "expire_if_unused" in key
-            and key.get("last_used", key["created"]) + key["expire_if_unused"]
-            <= now
-        ]
-
     def expire(self):
         now = time.time()
         expired = {
             name
             for name, key in self.keys.items()
             if "expires" in key and key["expires"] <= now
-        }.union(self.unused(now))
+        }
         if not expired:
             return []
         sessions = self.delete(expired)
@@ -268,18 +247,13 @@ class Keys:
             print(f"Key {name} expired", flush=True)
         return sessions
 
-    def add(self, name, network, lifetime=None, expire_if_unused=None):
+    def add(self, name, network, lifetime=None):
         if not re.fullmatch(r"[a-z0-9-]+", name):
             raise Refused("names are lowercase letters, digits and hyphens")
         if network not in self.networks:
             raise Refused(f"no network called {network}")
         if name in self.keys:
             raise Refused(f"{name} already has a key")
-        if expire_if_unused is not None and expire_if_unused <= REPORT_WINDOW:
-            raise Refused(
-                "use is only reported hourly, so a key can't expire after"
-                f" {REPORT_WINDOW // 3600}h unused or less"
-            )
         alphabet = string.ascii_letters + string.digits
         created = int(time.time())
         key = {
@@ -291,8 +265,6 @@ class Keys:
         }
         if lifetime is not None:
             key["expires"] = created + lifetime
-        if expire_if_unused is not None:
-            key["expire_if_unused"] = expire_if_unused
         self.keys[name] = key
         self.save()
         self.render()
