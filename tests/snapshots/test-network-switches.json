@@ -34,6 +34,7 @@
     "vlans": {
       "1": "lan",
       "2": "iot",
+      "200": "vdsl",
       "3": "cameras",
       "4": "mtu9000",
       "5": "cellular",
@@ -132,6 +133,7 @@
     "vlans": {
       "1": "lan",
       "2": "iot",
+      "200": "vdsl",
       "3": "cameras",
       "4": "mtu9000",
       "5": "cellular",
@@ -413,6 +415,70 @@
     "vlans": {
       "1": "lan",
       "2": "iot",
+      "200": "vdsl",
+      "3": "cameras",
+      "4": "mtu9000",
+      "5": "cellular",
+      "6": "dmz",
+      "7": "openclaw"
+    }
+  },
+  "media-switch": {
+    "controller": "https://unifi.hillion.co.uk",
+    "mac": "74:f9:2c:a8:08:22",
+    "ports": {
+      "1": {
+        "description": "4G Router",
+        "native": 5,
+        "tagged": []
+      },
+      "2": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "3": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "4": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "5": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "6": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "7": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "8": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "9": {
+        "description": "workbench-switch",
+        "native": 1,
+        "tagged": "all"
+      }
+    },
+    "site": "Home",
+    "user": "nix-admin",
+    "vlans": {
+      "1": "lan",
+      "2": "iot",
+      "200": "vdsl",
       "3": "cameras",
       "4": "mtu9000",
       "5": "cellular",
@@ -455,6 +521,75 @@
     "vlans": {
       "1": "lan",
       "2": "iot",
+      "200": "vdsl",
+      "3": "cameras",
+      "4": "mtu9000",
+      "5": "cellular",
+      "6": "dmz",
+      "7": "openclaw"
+    }
+  },
+  "workbench-switch": {
+    "controller": "https://unifi.hillion.co.uk",
+    "mac": "74:f9:2c:a8:09:8a",
+    "ports": {
+      "1": {
+        "description": "Openreach modem",
+        "native": 200,
+        "tagged": []
+      },
+      "10": {
+        "description": "media-switch",
+        "native": 1,
+        "tagged": "all"
+      },
+      "2": {
+        "description": "Trunk",
+        "native": 1,
+        "tagged": "all"
+      },
+      "3": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "4": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "5": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "6": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "7": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "8": {
+        "description": null,
+        "native": 1,
+        "tagged": []
+      },
+      "9": {
+        "description": "cyclone.gw",
+        "native": null,
+        "tagged": "all"
+      }
+    },
+    "site": "Home",
+    "user": "nix-admin",
+    "vlans": {
+      "1": "lan",
+      "2": "iot",
+      "200": "vdsl",
       "3": "cameras",
       "4": "mtu9000",
       "5": "cellular",
