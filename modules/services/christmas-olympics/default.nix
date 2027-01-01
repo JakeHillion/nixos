@@ -137,7 +137,7 @@ in
         email acme@hillion.co.uk
       '';
       virtualHosts.${domain} = {
-        serverAliases = [ config.networking.fqdn ];
+        listenAddresses = [ "10.73.136.8" ];
         extraConfig = ''
           tls {
             dns jakehillion {
