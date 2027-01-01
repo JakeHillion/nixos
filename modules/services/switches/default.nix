@@ -9,6 +9,9 @@ let
   vlan = network: networks.${network}.vlan;
   vlans = memberships: lib.lists.sort lib.trivial.lessThan (map vlan memberships);
 
+  # Names of the registry's networks by VLAN ID
+  vlanNames = lib.attrsets.mapAttrs' (name: network: lib.attrsets.nameValuePair (toString network.vlan) name) networks;
+
   # A port cabled to a registered device carries that device's networks. Any
   # other port says what it carries itself.
   port = switch: number: entry:
@@ -55,7 +58,7 @@ let
           address = switch.net.${management}.ipv4;
           gateway = networks.${management}.gateway;
           user = "admin";
-          vlans = lib.attrsets.mapAttrs' (netName: network: lib.attrsets.nameValuePair (toString network.vlan) netName) networks;
+          vlans = vlanNames;
         };
     };
 
@@ -75,6 +78,7 @@ let
         site = "Home";
         user = "nix-admin";
         inherit (switch) mac;
+        vlans = vlanNames;
       };
     };
   };

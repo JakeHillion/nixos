@@ -1,8 +1,9 @@
 """Applies port configuration to a UniFi switch through its controller.
 
-Reads the desired state rendered from the network registry, diffs it against
-the port settings the controller holds for the switch and writes the port
-overrides that close the gap.
+Reads the desired state rendered from the network registry, creates and renames
+the controller's VLAN-only networks to match it, diffs it against the port
+settings the controller holds for the switch and writes the port overrides that
+close the gap.
 """
 
 import argparse
@@ -10,6 +11,7 @@ import copy
 import http.cookiejar
 import json
 import sys
+import urllib.error
 import urllib.request
 
 
@@ -41,6 +43,39 @@ class Controller:
 
     def network(self, method, path, body=None):
         return self.request(method, f"/proxy/network/api{path}", body)["data"]
+
+
+def ensure_network(networks, vlan, name, read, write):
+    """Makes the controller's VLAN-only network for a VLAN match the registry.
+
+    The other switches' scripts may be doing the same. The controller refuses
+    a second network with the same VLAN, which is fine if it now has the first.
+    """
+
+    def find(networks):
+        return next((n for n in networks if n.get("vlan") == vlan), None)
+
+    have = find(networks)
+    if have is None:
+        print(f"network {name}: creating with VLAN {vlan}")
+        try:
+            write(
+                "POST",
+                "",
+                {
+                    "name": name,
+                    "purpose": "vlan-only",
+                    "enabled": True,
+                    "vlan_enabled": True,
+                    "vlan": vlan,
+                },
+            )
+        except urllib.error.HTTPError:
+            if find(read()) is None:
+                raise
+    elif have["purpose"] == "vlan-only" and have["name"] != name:
+        print(f"network {have['name']}: renaming to {name}")
+        write("PUT", f"/{have['_id']}", {**have, "name": name})
 
 
 def port_settings(port, default):
@@ -154,13 +189,36 @@ def main():
     sites = controller.network("GET", "/self/sites")
     site = next(s["name"] for s in sites if s["desc"] == state["site"])
 
+    def read_networks():
+        return controller.network("GET", f"/s/{site}/rest/networkconf")
+
     def read():
         devices = controller.network("GET", f"/s/{site}/stat/device")
         device = next(d for d in devices if d["mac"] == state["mac"])
-        networks = controller.network("GET", f"/s/{site}/rest/networkconf")
-        return device, networks
+        return device, read_networks()
 
-    device, networks = read()
+    networks = read_networks()
+
+    def write_network(method, path, body):
+        if not args.dry_run:
+            controller.network(
+                method, f"/s/{site}/rest/networkconf{path}", body
+            )
+        elif method == "POST":
+            networks.append({"_id": f"new-{body['vlan']}", **body})
+
+    registered = {int(vlan): name for vlan, name in state["vlans"].items()}
+    for vlan, name in sorted(registered.items()):
+        # VLAN 1 is the controller's default network
+        if vlan != 1:
+            ensure_network(networks, vlan, name, read_networks, write_network)
+    for network in networks:
+        if network.get("vlan") and network["vlan"] not in registered:
+            print(f"network {network['name']}: not in the registry")
+
+    device, current = read()
+    if not args.dry_run:
+        networks = current
     overrides = diff(state, device, networks)
     if overrides is None:
         print(f"{device['name']}: up to date")
