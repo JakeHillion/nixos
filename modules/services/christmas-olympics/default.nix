@@ -58,6 +58,8 @@ in
       };
     };
     systemd.services.cage-tty1 = {
+      # A live switch doesn't start graphical.target
+      wantedBy = [ "multi-user.target" ];
       wants = [ "static-web-server.socket" ];
       after = [ "static-web-server.socket" ];
       serviceConfig = {
