@@ -39,6 +39,7 @@
       chhoto-url = 424;
       ogygia-nix-fixer = 425;
       radius = 426;
+      christmas-olympics = 427;
 
       ## Consistent People
       jake = 1000;
@@ -80,6 +81,7 @@
       chhoto-url = 424;
       ogygia-nix-fixer = 425;
       radius = 426;
+      christmas-olympics = 427;
 
       ## Consistent Groups
       mediaaccess = 1200;
