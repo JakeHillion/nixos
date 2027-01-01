@@ -34,7 +34,7 @@ async function start() {
   const line = devices.find(d => d.kind === "audioinput" && isCapture(d));
   if (!camera || !line) throw new Error("capture device not found");
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: { deviceId: { exact: camera.deviceId } },
+    video: { deviceId: { exact: camera.deviceId }, width: 720, height: 576 },
     audio: {
       deviceId: { exact: line.deviceId },
       echoCancellation: false, noiseSuppression: false, autoGainControl: false,
