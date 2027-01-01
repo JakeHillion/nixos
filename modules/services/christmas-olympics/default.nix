@@ -133,7 +133,6 @@ in
     networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts = [ 80 443 ];
     services.caddy = {
       enable = true;
-      environmentFile = config.age.secrets."christmas-olympics/admin.env".path;
       globalConfig = ''
         email acme@hillion.co.uk
       '';
@@ -149,14 +148,6 @@ in
           @local path /main /main/* /healthz
           handle @local {
             respond 404
-          }
-
-          @admin path /admin /admin/*
-          handle @admin {
-            basic_auth {
-              santa {env.ADMIN_PASSWORD_HASH}
-            }
-            reverse_proxy http://127.0.0.1:${toString cfg.appPort}
           }
 
           handle {
