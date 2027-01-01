@@ -208,6 +208,12 @@ in
       enable = true;
       alsa.enable = true;
       pulse.enable = true;
+      # The default buffer runs dry every few minutes, and the TV goes quiet
+      # while the stream restarts
+      wireplumber.extraConfig."50-christmas-olympics"."monitor.alsa.rules" = [{
+        matches = [{ "node.name" = "~alsa_output.*hdmi.*"; }];
+        actions.update-props."api.alsa.headroom" = 1024;
+      }];
     };
 
     # The driver starts the capture device muted each time it appears
