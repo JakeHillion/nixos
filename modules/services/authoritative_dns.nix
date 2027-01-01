@@ -103,6 +103,7 @@ let
 
     @                                 86400 A 51.241.193.85
 
+    olympics                           21600 A 10.73.136.8
     homeassistant.iot                  21600 CNAME stinger.iot.${homeDomain}.
     hearthd.iot                        21600 CNAME stinger.iot.${homeDomain}.
 

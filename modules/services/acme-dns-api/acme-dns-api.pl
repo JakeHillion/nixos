@@ -17,11 +17,12 @@ my $KNOTC = $ENV{ACME_DNS_KNOTC} // die "ACME_DNS_KNOTC not set\n";
 my $KNOT_NAMESERVER = $ENV{ACME_DNS_KNOT_NAMESERVER} // die "ACME_DNS_KNOT_NAMESERVER not set\n";
 my $PORT = 8553;
 
-# Map Nebula IPs to their corresponding IoT IPs for validation.
-# When Caddy requests a cert for an IoT host, it connects via Nebula
-# but the DNS record resolves to the IoT IP.
+# Map Nebula IPs to their corresponding IoT or LAN IPs for validation.
+# When Caddy requests a cert for such a host, it connects via Nebula
+# but the DNS record resolves to that IP.
 my %NEBULA_TO_IOT = (
     "172.20.0.9" => "10.239.19.8",  # stinger
+    "172.20.0.31" => "10.73.136.8",  # goose
 );
 
 # Disable output buffering
