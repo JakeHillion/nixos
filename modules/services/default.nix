@@ -8,6 +8,7 @@
     ./buildbot-nix-master.nix
     ./buildbot-nix-worker.nix
     ./chhoto-url
+    ./christmas-olympics
     ./couchdb
     ./dancefloor.nix
     ./downloads
