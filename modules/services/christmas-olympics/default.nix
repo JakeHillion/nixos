@@ -136,30 +136,33 @@ in
       globalConfig = ''
         email acme@hillion.co.uk
       '';
-      virtualHosts.${domain}.extraConfig = ''
-        tls {
-          dns jakehillion {
-            api_endpoint http://${acmeApiHost}:8553
+      virtualHosts.${domain} = {
+        serverAliases = [ config.networking.fqdn ];
+        extraConfig = ''
+          tls {
+            dns jakehillion {
+              api_endpoint http://${acmeApiHost}:8553
+            }
           }
-        }
 
-        @local path /main /main/* /healthz
-        handle @local {
-          respond 404
-        }
-
-        @admin path /admin /admin/*
-        handle @admin {
-          basic_auth {
-            santa {env.ADMIN_PASSWORD_HASH}
+          @local path /main /main/* /healthz
+          handle @local {
+            respond 404
           }
-          reverse_proxy http://127.0.0.1:${toString cfg.appPort}
-        }
 
-        handle {
-          reverse_proxy http://127.0.0.1:${toString cfg.appPort}
-        }
-      '';
+          @admin path /admin /admin/*
+          handle @admin {
+            basic_auth {
+              santa {env.ADMIN_PASSWORD_HASH}
+            }
+            reverse_proxy http://127.0.0.1:${toString cfg.appPort}
+          }
+
+          handle {
+            reverse_proxy http://127.0.0.1:${toString cfg.appPort}
+          }
+        '';
+      };
     };
     systemd.services.caddy = {
       after = [ "nebula-online@ogygia.service" ];
