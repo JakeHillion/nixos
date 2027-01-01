@@ -4,6 +4,7 @@ let
   cfg = config.custom.services.christmas-olympics;
 
   domain = "olympics.home.jakehillion.me";
+  address = "10.73.136.8";
   acmeApiHost = lib.head config.custom.locations.locations.services.authoritative_dns;
 
   user = "christmas-olympics";
@@ -130,14 +131,18 @@ in
 
     age.secrets."christmas-olympics/admin.env".rekeyFile = ./admin.env.agent.age;
 
-    networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts = [ 80 443 ];
+    networking.firewall.interfaces.${cfg.interface} = {
+      allowedTCPPorts = [ 80 443 ];
+      # Chromecasts announce themselves over mDNS
+      allowedUDPPorts = [ 5353 ];
+    };
     services.caddy = {
       enable = true;
       globalConfig = ''
         email acme@hillion.co.uk
       '';
       virtualHosts.${domain} = {
-        listenAddresses = [ "10.73.136.8" ];
+        listenAddresses = [ address ];
         extraConfig = ''
           tls {
             dns jakehillion {
@@ -192,6 +197,19 @@ in
       serviceConfig = {
         ExecStart = lib.getExe watchdog;
         Restart = "always";
+      };
+    };
+
+    systemd.services.christmas-olympics-cast = {
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        DynamicUser = true;
+        ExecStart = "${lib.getExe (pkgs.python3.withPackages (p: [ p.pychromecast ]))} ${./cast.py} Chromecast https://${domain}/second ${address}";
+        Restart = "always";
+        RestartSec = "5s";
       };
     };
 
