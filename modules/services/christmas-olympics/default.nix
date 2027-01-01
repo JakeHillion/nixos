@@ -117,6 +117,7 @@ in
       serviceConfig = {
         DynamicUser = true;
         StateDirectory = [ "christmas-olympics-server" "christmas-olympics-server/state" ];
+        EnvironmentFile = config.age.secrets."christmas-olympics/admin.env".path;
         ExecStart = "/nix/var/nix/profiles/christmas-olympics/bin/christmas-olympics --listen 127.0.0.1:${toString cfg.appPort} --state-dir %S/christmas-olympics-server/state --hold-file %S/christmas-olympics-server/hold";
         Restart = "always";
         RestartSec = "1s";
