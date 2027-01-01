@@ -18,6 +18,13 @@ def duration(text):
     return int(parts[1]) * UNITS[parts[2]]
 
 
+def format_duration(seconds):
+    unit = max(
+        (unit for unit in UNITS if seconds % UNITS[unit] == 0), key=UNITS.get
+    )
+    return f"{seconds // UNITS[unit]}{unit}"
+
+
 def call(request):
     with socket.socket(socket.AF_UNIX) as connection:
         connection.connect(SOCKET)
@@ -36,6 +43,15 @@ def date(timestamp):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
 
 
+def format_expiry(key):
+    parts = []
+    if "expires" in key:
+        parts.append(date(key["expires"]))
+    if "expire_if_unused" in key:
+        parts.append(f"{format_duration(key['expire_if_unused'])} unused")
+    return " or ".join(parts) or "never"
+
+
 def main():
     parser = argparse.ArgumentParser(prog="wifi-key", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -50,6 +66,12 @@ def main():
         type=duration,
         metavar="DURATION",
         help="stop the key working after this long, such as 7d",
+    )
+    add.add_argument(
+        "--expire-if-unused",
+        type=duration,
+        metavar="DURATION",
+        help="delete the key once it goes unused for this long, such as 400d",
     )
     remove = commands.add_parser(
         "remove", help="delete a key, disconnecting its devices"
@@ -73,9 +95,15 @@ def main():
         rows = [("NAME", "NETWORK", "CREATED", "LAST USED", "EXPIRES")]
         for name, key in sorted(reply["keys"].items()):
             used = date(key["last_used"]) if "last_used" in key else "never"
-            expires = date(key["expires"]) if "expires" in key else "never"
-            created = date(key["created"])
-            rows.append((name, key["network"], created, used, expires))
+            rows.append(
+                (
+                    name,
+                    key["network"],
+                    date(key["created"]),
+                    used,
+                    format_expiry(key),
+                )
+            )
         widths = [max(map(len, column)) for column in zip(*rows)]
         for row in rows:
             print("  ".join(map(str.ljust, row, widths)).rstrip())
