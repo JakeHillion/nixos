@@ -6,6 +6,26 @@ profile=/nix/var/nix/profiles/christmas-olympics
 state=/var/lib/christmas-olympics-update
 server=/var/lib/private/christmas-olympics-server
 
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+# Tells the app how the last update went: report RESULT COMMIT BUILD [LOG]
+report() {
+  local file="$server/update-status.json" new
+  [ -d "$server" ] || return 0
+  new=$(jq -n --arg result "$1" --arg commit "$2" --arg build "$3" --arg at "$(date --rfc-3339=seconds | tr ' ' T)" --arg log "${4:-}" \
+    '{$result, $commit, $build, $at, $log} | map_values(if . == "" then null else . end)')
+  if jq -e --argjson new "$new" '[.result, .commit, .build] == ($new | [.result, .commit, .build])' "$file" >/dev/null 2>&1; then
+    return
+  fi
+  # The app can write here too, so never follow a link it may have left
+  local temporary
+  temporary=$(mktemp -p "$server")
+  echo "$new" > "$temporary"
+  chmod 644 "$temporary"
+  mv -fT "$temporary" "$file"
+}
+
 switch() {
   systemctl stop christmas-olympics-server.service
   if [ -d "$server/state" ]; then
@@ -35,6 +55,7 @@ current=$(readlink -e "$profile" || true)
 if [ "${1:-}" = rollback ]; then
   echo "$current" > "$state/bad"
   switch --rollback
+  report rolled_back "$(cat "$state/commit" 2>/dev/null)" "$current"
   exit
 fi
 
@@ -45,21 +66,40 @@ if [ ! -f "$key" ]; then
 fi
 export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes"
 
-new=$(nix build --refresh --out-link "$state/next" --print-out-paths "$FLAKE")
-if [ "$new" = "$current" ] || [ "$new" = "$(cat "$state/bad" 2>/dev/null)" ]; then
+commit=""
+if ! metadata=$(nix flake metadata --refresh --json "$FLAKE" 2>"$log") \
+  || ! commit=$(jq -r '.revision // ""' <<< "$metadata") \
+  || ! new=$(nix build --out-link "$state/next" --print-build-logs --print-out-paths "$(jq -r .url <<< "$metadata")" 2>"$log"); then
+  cat "$log" >&2
+  report build_failed "$commit" "" "$(tail -n 50 "$log")"
+  exit 1
+fi
+echo "$commit" > "$state/commit"
+
+if [ "$new" = "$current" ]; then
+  report switched "$commit" "$new"
+  exit
+fi
+if [ "$new" = "$(cat "$state/bad" 2>/dev/null)" ]; then
+  report rolled_back "$commit" "$new"
   exit
 fi
 if [ -e "$server/hold" ]; then
   echo "On hold: $new"
+  report held "$commit" "$new"
   exit
 fi
 
+started=$(date +%s)
 if ! switch --set "$new"; then
   echo "$new" > "$state/bad"
+  journalctl -u christmas-olympics-server.service --since "@$started" -o cat -n 50 --no-pager > "$log"
   if [ -e "$current" ]; then
     bad=$(readlink "$profile" | grep -oE '[0-9]+')
     switch --rollback
     nix-env --profile "$profile" --delete-generations "$bad"
   fi
+  report rolled_back "$commit" "$new" "$(cat "$log")"
   exit 1
 fi
+report switched "$commit" "$new"

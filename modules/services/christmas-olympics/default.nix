@@ -22,7 +22,7 @@ let
 
   update = pkgs.writeShellApplication {
     name = "christmas-olympics-update";
-    runtimeInputs = [ config.nix.package pkgs.curl pkgs.git pkgs.hostname pkgs.openssh ];
+    runtimeInputs = [ config.nix.package pkgs.curl pkgs.git pkgs.hostname pkgs.jq pkgs.openssh ];
     runtimeEnv = {
       FLAKE = cfg.flake;
       PORT = cfg.appPort;
