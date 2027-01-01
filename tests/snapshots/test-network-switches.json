@@ -221,7 +221,6 @@
         "description": "warlock.cx",
         "native": 1,
         "tagged": [
-          2,
           6
         ]
       },
@@ -549,14 +548,16 @@
         "tagged": "all"
       },
       "3": {
-        "description": null,
+        "description": "U7-Pro XGS",
         "native": 1,
-        "tagged": []
+        "tagged": "all"
       },
       "4": {
-        "description": null,
+        "description": "warlock.cx",
         "native": 1,
-        "tagged": []
+        "tagged": [
+          6
+        ]
       },
       "5": {
         "description": null,
