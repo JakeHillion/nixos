@@ -7,6 +7,10 @@ let
   origin = "http://localhost:${toString cfg.port}";
 
   kiosk = pkgs.writeShellScript "christmas-olympics-kiosk" ''
+    # Chromium spins without opening the page if it starts with no screen
+    until ${lib.getExe pkgs.gnugrep} -qx connected /sys/class/drm/card*-*/status; do
+      ${lib.getExe' pkgs.coreutils "sleep"} 1
+    done
     exec ${lib.getExe pkgs.chromium} \
       --kiosk --no-first-run --ozone-platform=wayland \
       --user-data-dir="$HOME/chromium" \
@@ -124,6 +128,9 @@ in
         XDG_SESSION_CLASS = "user";
       };
     };
+    # Every switch starts it again, which stops cage
+    systemd.services."getty@tty1".enable = false;
+    systemd.services."autovt@tty1".enable = false;
     systemd.services.cage-tty1 = {
       # A live switch doesn't start graphical.target
       wantedBy = [ "multi-user.target" ];
