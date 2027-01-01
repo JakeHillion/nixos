@@ -16,6 +16,16 @@ let
       ${origin}
   '';
 
+  update = pkgs.writeShellApplication {
+    name = "christmas-olympics-update";
+    runtimeInputs = [ config.nix.package pkgs.curl pkgs.git pkgs.hostname pkgs.openssh ];
+    runtimeEnv = {
+      FLAKE = cfg.flake;
+      PORT = cfg.appPort;
+    };
+    text = builtins.readFile ./update.sh;
+  };
+
   unmute = "${lib.getExe' pkgs.v4l-utils "v4l2-ctl"} --set-ctrl=mute=0 -d";
 in
 {
@@ -25,6 +35,19 @@ in
     port = lib.mkOption {
       type = lib.types.port;
       default = 8099;
+      description = "Local port of the capture test page";
+    };
+
+    appPort = lib.mkOption {
+      type = lib.types.port;
+      default = 8098;
+      description = "Local port of the app";
+    };
+
+    flake = lib.mkOption {
+      type = lib.types.str;
+      default = "git+ssh://git@ssh.gitea.hillion.co.uk/JakeHillion/christmas-olympics.git?ref=main";
+      description = "Flake reference the app is built from";
     };
   };
 
@@ -38,6 +61,50 @@ in
       extraGroups = [ "audio" "video" ];
     };
     users.groups.${user}.gid = config.ids.gids.christmas-olympics;
+
+    custom.impermanence.extraDirs = lib.mkIf config.custom.impermanence.enable [
+      "/var/lib/christmas-olympics-update"
+      "/var/lib/private/christmas-olympics-server"
+    ];
+
+    # The app is closed source, so it can't be an input of this flake. It is
+    # built on this host with a deploy key that the first run generates.
+    environment.systemPackages = [ update ];
+    systemd.services.christmas-olympics-update = {
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      restartIfChanged = false;
+      serviceConfig = {
+        Type = "oneshot";
+        StateDirectory = "christmas-olympics-update";
+        StateDirectoryMode = "0700";
+        ExecStart = lib.getExe update;
+      };
+    };
+    systemd.timers.christmas-olympics-update = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnActiveSec = "10s";
+        OnUnitInactiveSec = "1m";
+        AccuracySec = "1s";
+      };
+    };
+
+    systemd.services.christmas-olympics-server = {
+      wantedBy = [ "multi-user.target" ];
+      unitConfig.ConditionPathExists = "/nix/var/nix/profiles/christmas-olympics";
+      serviceConfig = {
+        DynamicUser = true;
+        StateDirectory = [ "christmas-olympics-server" "christmas-olympics-server/state" ];
+        ExecStart = "/nix/var/nix/profiles/christmas-olympics/bin/christmas-olympics --listen 127.0.0.1:${toString cfg.appPort} --state-dir %S/christmas-olympics-server/state --hold-file %S/christmas-olympics-server/hold";
+        Restart = "always";
+        RestartSec = "1s";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateDevices = true;
+      };
+    };
 
     services.static-web-server = {
       enable = true;
