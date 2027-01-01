@@ -3,11 +3,11 @@
 let
   cfg = config.custom.services.christmas-olympics;
 
-  domain = "olympics.hillion.co.uk";
+  domain = "olympics.home.jakehillion.me";
   acmeApiHost = lib.head config.custom.locations.locations.services.authoritative_dns;
 
   user = "christmas-olympics";
-  origin = "http://localhost:${toString cfg.port}";
+  origin = "http://localhost:${toString cfg.appPort}";
 
   fixedFrameRate = pkgs.runCommandCC "fixed-frame-rate.so" { } "$CC -shared -fPIC -O2 -Wall -o $out ${./fixed-frame-rate.c}";
 
@@ -16,13 +16,17 @@ let
     until ${lib.getExe pkgs.gnugrep} -qx connected /sys/class/drm/card*-*/status; do
       ${lib.getExe' pkgs.coreutils "sleep"} 1
     done
+    # It would stay on its error page
+    until ${lib.getExe pkgs.curl} -sf -o /dev/null ${origin}/healthz; do
+      ${lib.getExe' pkgs.coreutils "sleep"} 1
+    done
     LD_PRELOAD=${fixedFrameRate} exec ${lib.getExe pkgs.chromium} \
       --kiosk --no-first-run --ozone-platform=wayland \
       --user-data-dir="$HOME/chromium" \
       --autoplay-policy=no-user-gesture-required \
       --remote-debugging-port=9222 \
       --enable-logging=stderr \
-      ${origin}
+      ${origin}/main
   '';
 
   update = pkgs.writeShellApplication {
@@ -35,17 +39,19 @@ let
     text = builtins.readFile ./update.sh;
   };
 
-  unmute = "${lib.getExe' pkgs.v4l-utils "v4l2-ctl"} --set-ctrl=mute=0 -d";
+  watchdog = pkgs.writeShellApplication {
+    name = "christmas-olympics-watchdog";
+    runtimeInputs = [ pkgs.curl pkgs.jq ];
+    runtimeEnv.PORT = cfg.appPort;
+    text = builtins.readFile ./watchdog.sh;
+  };
+
+  # A PAL picture decoded as SECAM is black and white
+  prepare = "${lib.getExe' pkgs.v4l-utils "v4l2-ctl"} --set-standard=pal --set-ctrl=mute=0 -d";
 in
 {
   options.custom.services.christmas-olympics = {
     enable = lib.mkEnableOption "christmas-olympics";
-
-    port = lib.mkOption {
-      type = lib.types.port;
-      default = 8099;
-      description = "Local port of the capture test page";
-    };
 
     appPort = lib.mkOption {
       type = lib.types.port;
@@ -123,8 +129,6 @@ in
 
     age.secrets."christmas-olympics/admin.env".rekeyFile = ./admin.env.agent.age;
 
-    # The name resolves to this host's LAN address, so the certificate needs a
-    # DNS challenge. _acme-challenge.${domain} is a CNAME to this host's own.
     networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts = [ 80 443 ];
     services.caddy = {
       enable = true;
@@ -137,7 +141,6 @@ in
           dns jakehillion {
             api_endpoint http://${acmeApiHost}:8553
           }
-          dns_challenge_override_domain _acme-challenge.${config.networking.fqdn}
         }
 
         @local path /main /main/* /healthz
@@ -163,12 +166,6 @@ in
       wants = [ "nebula-online@ogygia.service" ];
     };
 
-    services.static-web-server = {
-      enable = true;
-      listen = "127.0.0.1:${toString cfg.port}";
-      root = ./test;
-    };
-
     services.cage = {
       enable = true;
       inherit user;
@@ -187,13 +184,19 @@ in
     systemd.services.cage-tty1 = {
       # A live switch doesn't start graphical.target
       wantedBy = [ "multi-user.target" ];
-      wants = [ "static-web-server.socket" ];
-      after = [ "static-web-server.socket" ];
       serviceConfig = {
         # For a device that was there before the udev rule was
-        ExecStartPre = "-${unmute} /dev/video0";
+        ExecStartPre = "-${prepare} /dev/video0";
         Restart = "always";
         RestartSec = "2s";
+      };
+    };
+
+    systemd.services.christmas-olympics-watchdog = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        ExecStart = lib.getExe watchdog;
+        Restart = "always";
       };
     };
 
@@ -212,9 +215,9 @@ in
       pulse.enable = true;
     };
 
-    # The driver mutes the capture device each time it appears
+    # The driver starts the capture device muted each time it appears
     services.udev.extraRules = ''
-      ACTION=="add", SUBSYSTEM=="video4linux", ATTRS{idVendor}=="1f4d", ATTRS{idProduct}=="1abe", KERNEL=="video*", RUN+="${unmute} $devnode"
+      ACTION=="add", SUBSYSTEM=="video4linux", ATTRS{idVendor}=="1f4d", ATTRS{idProduct}=="1abe", KERNEL=="video*", RUN+="${prepare} $devnode"
     '';
   };
 }
