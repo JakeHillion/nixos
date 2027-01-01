@@ -1,6 +1,7 @@
-# Builds the app and switches to it, unless switching is on hold. A build that
-# doesn't come up healthy is swapped back and not tried again. Called with
-# "rollback", it gives up on the running build and returns to the one before.
+# Builds the app from its canary branch, or from main when there is none, and
+# switches to it, unless switching is on hold. A build that doesn't come up
+# healthy is swapped back and not tried again. Called with "rollback", it gives
+# up on the running build and returns to the one before.
 
 profile=/nix/var/nix/profiles/christmas-olympics
 state=/var/lib/christmas-olympics-update
@@ -13,9 +14,9 @@ trap 'rm -f "$log"' EXIT
 report() {
   local file="$server/update-status.json" new
   [ -d "$server" ] || return 0
-  new=$(jq -n --arg result "$1" --arg commit "$2" --arg build "$3" --arg at "$(date --rfc-3339=seconds | tr ' ' T)" --arg log "${4:-}" \
-    '{$result, $commit, $build, $at, $log} | map_values(if . == "" then null else . end)')
-  if jq -e --argjson new "$new" '[.result, .commit, .build] == ($new | [.result, .commit, .build])' "$file" >/dev/null 2>&1; then
+  new=$(jq -n --arg result "$1" --arg commit "$2" --arg build "$3" --arg ref "$ref" --arg at "$(date --rfc-3339=seconds | tr ' ' T)" --arg log "${4:-}" \
+    '{$result, $ref, $commit, $build, $at, $log} | map_values(if . == "" then null else . end)')
+  if jq -e --argjson new "$new" '[.result, .ref, .commit, .build] == ($new | [.result, .ref, .commit, .build])' "$file" >/dev/null 2>&1; then
     return
   fi
   # The app can write here too, so never follow a link it may have left
@@ -50,6 +51,7 @@ switch() {
   return 1
 }
 
+ref=$(cat "$state/ref" 2>/dev/null || true)
 current=$(readlink -e "$profile" || true)
 
 if [ "${1:-}" = rollback ]; then
@@ -67,7 +69,9 @@ fi
 export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes"
 
 commit=""
-if ! metadata=$(nix flake metadata --refresh --json "$FLAKE" 2>"$log") \
+if ! canary=$(git ls-remote "${FLAKE#git+}" refs/heads/canary 2>"$log") \
+  || ! ref=$([ -n "$canary" ] && echo canary || echo main) \
+  || ! metadata=$(nix flake metadata --refresh --json "$FLAKE?ref=$ref" 2>"$log") \
   || ! commit=$(jq -r '.revision // ""' <<< "$metadata") \
   || ! new=$(nix build --out-link "$state/next" --print-build-logs --print-out-paths "$(jq -r .url <<< "$metadata")" 2>"$log"); then
   cat "$log" >&2
@@ -75,6 +79,7 @@ if ! metadata=$(nix flake metadata --refresh --json "$FLAKE" 2>"$log") \
   exit 1
 fi
 echo "$commit" > "$state/commit"
+echo "$ref" > "$state/ref"
 
 if [ "$new" = "$current" ]; then
   report switched "$commit" "$new"

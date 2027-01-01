@@ -67,7 +67,7 @@ in
 
     flake = lib.mkOption {
       type = lib.types.str;
-      default = "git+ssh://git@ssh.gitea.hillion.co.uk/JakeHillion/christmas-olympics.git?ref=main";
+      default = "git+ssh://git@ssh.gitea.hillion.co.uk/JakeHillion/christmas-olympics.git";
       description = "Flake reference the app is built from";
     };
   };
