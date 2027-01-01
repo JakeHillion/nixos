@@ -16,7 +16,6 @@ net.lan = { ipv4 = "10.64.50.20", address = "static" }
 ["warlock.cx"]
 mac = "e8:ff:1e:d9:73:5a"
 net.lan.ipv4 = "10.64.50.21"
-net.iot = { ipv4 = "10.239.19.11", tagged = true }
 net.dmz = { tagged = true, address = "none" }
 
 [apc-ap7921]

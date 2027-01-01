@@ -109,11 +109,6 @@
             "ip-address": "10.239.19.10"
           },
           {
-            "hostname": "warlock",
-            "hw-address": "e8:ff:1e:d9:73:5a",
-            "ip-address": "10.239.19.11"
-          },
-          {
             "hostname": "argus",
             "hw-address": "48:da:35:6f:0f:a8",
             "ip-address": "10.239.19.12"
