@@ -30,7 +30,16 @@
       }
     },
     "site": "Home",
-    "user": "nix-admin"
+    "user": "nix-admin",
+    "vlans": {
+      "1": "lan",
+      "2": "iot",
+      "3": "cameras",
+      "4": "mtu9000",
+      "5": "cellular",
+      "6": "dmz",
+      "7": "openclaw"
+    }
   },
   "es-16-xg": {
     "address": "10.64.50.2",
@@ -442,6 +451,15 @@
       }
     },
     "site": "Home",
-    "user": "nix-admin"
+    "user": "nix-admin",
+    "vlans": {
+      "1": "lan",
+      "2": "iot",
+      "3": "cameras",
+      "4": "mtu9000",
+      "5": "cellular",
+      "6": "dmz",
+      "7": "openclaw"
+    }
   }
 }
