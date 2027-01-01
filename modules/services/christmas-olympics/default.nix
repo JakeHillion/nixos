@@ -84,7 +84,7 @@ in
 
     # The app is closed source, so it can't be an input of this flake. It is
     # built on this host with a deploy key that the first run generates.
-    environment.systemPackages = [ update pkgs.strace pkgs.v4l-utils ];
+    environment.systemPackages = [ update ];
     systemd.services.christmas-olympics-update = {
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];

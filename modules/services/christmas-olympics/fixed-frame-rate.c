@@ -15,7 +15,8 @@ int ioctl(int fd, unsigned long request, ...) {
 
   int (*next)(int, unsigned long, ...) = dlsym(RTLD_NEXT, "ioctl");
   int result = next(fd, request, arg);
-  if (result < 0 && errno == ENOTTY && request == VIDIOC_S_PARM)
+  // Chromium passes the request as an int, which sign-extends it
+  if (result < 0 && errno == ENOTTY && (unsigned int)request == VIDIOC_S_PARM)
     return next(fd, VIDIOC_G_PARM, arg);
   return result;
 }
